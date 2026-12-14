@@ -1,0 +1,3 @@
+#!/bin/sh
+# Not a compiler. It tells DeepSpeed the CUDA version of torch, see trainer/cuda_home.py.
+echo "Cuda compilation tools, release 12.4, V12.4.0"

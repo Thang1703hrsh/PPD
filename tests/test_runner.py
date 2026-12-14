@@ -5,6 +5,7 @@
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -253,6 +254,26 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(sorted(hub.pending()), sorted(self.RUNS))
         self.assertTrue(all((scheduler.RUNS / name / "best/model.safetensors").exists() for name in self.RUNS))
         self.assertEqual(self.send(), [])
+
+
+@unittest.skipIf(os.name == "nt", "the script needs a POSIX shell")
+class CudaHomeTests(unittest.TestCase):
+    def version(self, **environment):
+        """What DeepSpeed asks, and the folder that it asks."""
+        code = "import cuda_home, os, subprocess; home = os.environ.get('CUDA_HOME', ''); " \
+               "print(home, subprocess.check_output([home + '/bin/nvcc', '-V'], text=True).split('release ')[1][:4])"
+        return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True,
+                              env={"PYTHONPATH": str(original.ROOT / "trainer"), **environment}).stdout.split()
+
+    def test_only_a_machine_without_nvcc_gets_the_script(self):
+        own = str(original.ROOT / "trainer/cuda")
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(self.version(PATH="/bin", CUDA_HOME=folder), [own, "12.4"])
+            compiler = Path(folder) / "bin/nvcc"
+            compiler.parent.mkdir()
+            compiler.write_text("#!/bin/sh\necho 'Cuda compilation tools, release 11.8, V11.8.89'\n")
+            compiler.chmod(0o755)
+            self.assertEqual(self.version(PATH="/bin", CUDA_HOME=folder), [folder, "11.8"])
 
 
 class CommandTests(unittest.TestCase):

@@ -12,8 +12,8 @@ PY
 . .venv/bin/activate
 pip install --upgrade pip
 pip install -r requirements.txt
-python - <<'PY'
-import deepspeed, torch, transformers
+PYTHONPATH=trainer python - <<'PY'
+import cuda_home, deepspeed, torch, transformers
 print("torch", torch.__version__, "transformers", transformers.__version__, "deepspeed", deepspeed.__version__)
 for i in range(torch.cuda.device_count()):
     p = torch.cuda.get_device_properties(i)

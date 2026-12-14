@@ -2,9 +2,13 @@
 import os
 import re
 import shutil
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.append(str(ROOT / "trainer"))  # at the end, so it hides no module of the baselines
+import cuda_home  # noqa: E402,F401  before anything that imports deepspeed
+
 STORE = Path(os.environ.get("STORE") or ROOT / "store").resolve()  # models, data, runs and results
 
 # name: (Hugging Face repository with an optional folder, revision). A LoRA adapter is followed by the same

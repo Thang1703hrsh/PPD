@@ -33,6 +33,7 @@ import torch.nn.functional as F
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "DSKDv2/code"), str(Path(__file__).resolve().parent)]
 
+import cuda_home  # noqa: F401  before anything that imports deepspeed
 import arguments
 from criterions.dual_space_kd_v2_with_exact_token_alignment import align_sequences
 from criterions.various_divergence import VariousDivergence
