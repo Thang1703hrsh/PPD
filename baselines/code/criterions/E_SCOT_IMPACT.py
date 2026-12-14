@@ -62,6 +62,8 @@ class E_SCOT_IMPACT(E_SCOT):
             input_data["attention_mask"],
             input_data[f"teacher_{teacher_key}_attention_mask"],
         )
+        if self.impact.per_batch:
+            impact_loss = impact_loss * batch_denom
 
         loss = (
             (1.0 - self.kd_rate) * loss_ce

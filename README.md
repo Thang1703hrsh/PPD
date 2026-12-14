@@ -9,10 +9,14 @@ DSKDv2, the published baselines, and a runner that trains and scores everything 
 | `opt` | Qwen2.5-7B-Instruct → OPT-2.7B: the same steps | 26 |
 | `ablation` | Qwen1.5-1.8B → GPT2-340M: 62 settings with three seeds | 186 |
 | `analysis` | Scores of teachers and published students, alignment on held-out text, BERTScore, an LLM judge | 23 |
-| `table3` | Qwen2.5-7B-Instruct → GPT2-1.5B: six baselines alone, with IMPACT and with PPD | 23 |
+| `table3` | Qwen2.5-7B-Instruct → GPT2-1.5B: six baselines alone, with IMPACT and with PPD, with the settings of the IMPACT scripts | 23 |
 | `published` | DSKDv2, IMPACT and PPD with the hyperparameters of the IMPACT scripts, three pairs, three seeds | 27 |
+| `table3_perbatch` | IMPACT and PPD at their full weight in the four baselines of `table3` that scale them down, see below | 8 |
 
-The suites are listed in the order in which they get the GPUs.
+The suites are listed in the order in which they get the GPUs. `table3_perbatch` starts when `table3` is done. A run of
+`table3` holds half a GPU for hours, so a suite after it that needs a whole GPU, such as `analysis`, starts when no run
+of `table3` waits any more. `python run.py run tinyllama opt ablation analysis published table3 table3_perbatch` gives
+those suites priority instead.
 
 ## Start
 
@@ -53,9 +57,11 @@ tail -f store/runs/tinyllama_1.1b/final/ppd_s10/train.log
 
 * NVIDIA GPUs with a driver that supports CUDA 12.4 (550 or newer). The CUDA toolkit is not needed.
 * Python 3.10, 3.11 or 3.12.
-* The GPUs are used one run at a time, except in `table3`, where two runs share a GPU. `--per-gpu` changes that number.
-* Disk: about 110 GB for the models and up to 400 GB for trained students. Set `STORE` in `.env` to a folder with
-  enough space. `--free-disk` deletes the local weights of tuning and ablation runs after their upload, which saves
+* The GPUs are used one run at a time, except in `table3` and `table3_perbatch`, where two runs share a GPU.
+  `--per-gpu` changes that number.
+* 128 GB of RAM or more. One H200 with three runs of Table 3 worked with 64 GB in our tests.
+* Disk: about 120 GB for the models (72 GB for training, 48 GB for the judge and RoBERTa of `analysis`) and up to
+  400 GB for trained students. Set `STORE` in `.env` to a folder with enough space. `--free-disk` deletes the local weights of tuning and ablation runs after their upload, which saves
   about half of it.
 * Access to huggingface.co. All models are public and pinned to one revision in `runner/models.py`.
 
@@ -96,6 +102,7 @@ Everything that is produced is in `store/` (or in `STORE`).
 | `tables/runs.csv` | one row per run |
 | `tables/tables.md` | means and standard deviations over the training seeds, PPD minus each method per seed, and the scores that the IMPACT paper reports for the same pair |
 | `state.json` | what `run.py status` prints |
+| `cache/` | the judge and RoBERTa of `analysis`, which are downloaded when it starts. `HF_HOME` or `HF_HUB_CACHE` put them elsewhere |
 
 One line of `steps.jsonl` has these values. The terms are stored before their weights, and `loss` contains the weights.
 
@@ -109,8 +116,10 @@ One line of `steps.jsonl` has these values. The terms are stored before their we
 | `aux` | alignment loss of PPD or IMPACT |
 | `gnorm`, `lr`, `tokens`, `step`, `epoch` | gradient norm before clipping, learning rate, response tokens of the batch |
 
-The original trainers of `table3` use their own names and write the mean of every ten steps. Their development scores
-are in `result.json` under `history`.
+The original trainers of `table3` use their own names and write the mean of every ten steps: `loss`, `nll_loss`
+(cross-entropy), `kd_loss`, `impact_loss` (the alignment loss of IMPACT or PPD), the terms of each baseline, `lr`,
+`step_time` and `micro_step_time`. As in their loss, every value is divided by the mean number of response tokens of a
+micro-batch. Their development scores are in `result.json` under `history`.
 
 ## Options
 
@@ -118,7 +127,7 @@ are in `result.json` under `history`.
 python run.py run tinyllama opt              # named suites, the first has priority
 python run.py run --gpus 0                   # one GPU
 python run.py run --per-gpu 3                # three runs of Table 3 on each GPU
-python run.py run table3 --table3-seeds 10 20 30
+python run.py run table3 table3_perbatch --table3-seeds 10 20 30
 python run.py run --seeds 10 20 30 40 50     # more training seeds
 python run.py run --weights final --free-disk
 python run.py run --no-upload                # send later with `python run.py push`
@@ -129,11 +138,15 @@ Adding seeds or suites later keeps every finished run. Only one `run.py run` may
 
 ## What each suite does
 
-**Choices and scores.** Every choice uses four development sets: Dolly dev, and parts of Super-NaturalInstructions,
+### Choices and scores
+
+Every choice uses four development sets: Dolly dev, and parts of Super-NaturalInstructions,
 UnnaturalInstructions and DialogSum that do not overlap with the test sets. Test scores are ROUGE-L on Dolly, S-NI,
 SelfInst, DialogSum and Vicuna with generation seeds 10 to 50.
 
-**`tinyllama` and `opt`** have four stages. The first three use one seed and never touch the test sets.
+### `tinyllama` and `opt`
+
+These have four stages. The first three use one seed and never touch the test sets.
 
 1. `tune_lr`: learning rates for DSKDv2, and LoRA with rank 256.
 2. `tune_recipe`: how teacher tokens without a counterpart are labelled, a KD rate of 0.5, two more epochs. A change
@@ -141,12 +154,16 @@ SelfInst, DialogSum and Vicuna with generation seeds 10 to 50.
 3. `tune_weight`: three weights for PPD and three for IMPACT, so both get the same number of trials.
 4. `final`: DSKDv2, IMPACT, PPD and SFT with three seeds and the chosen recipe.
 
-**`ablation`** changes one thing at a time from the final recipe of GPT2-340M. The groups are listed in
+### `ablation`
+
+It changes one thing at a time from the final recipe of GPT2-340M. The groups are listed in
 `ablation_settings()` in `runner/suites.py`: parts of the paired loss, the map between the two spaces, prompt or
 response positions, the weight, number and choice of layers, the temperature, the divergence, the recipe and the amount
 of training data.
 
-**`table3`** runs the trainers and criteria in `baselines/` and `DSKDv2/` with the options of
+### `table3`
+
+It runs the trainers and criteria in `baselines/` and `DSKDv2/` with the options of
 `baselines/scripts/gptxl/*.sh`, which are copied into `runner/table3.json`. These scripts are the source of the
 settings, because the paper leaves them to its appendix. For each baseline there are up to four runs:
 
@@ -158,14 +175,41 @@ settings, because the paper leaves them to its appendix. For each baseline there
 | `ALM_PPD` | the IMPACT script with `--alignment ppd`, so the weight and the number of layers are those of IMPACT |
 
 IMPACT's gain is the difference between `_IMPACT` and `_matched`. The difference to the plain baseline also contains the
-change of the other options. Three things differ from the scripts, and none of them changes the loss: each run uses one
-GPU and, where the script used two, twice the gradient accumulation; the teacher is loaded with its adapter merged;
-gradient checkpointing is off. The default is one training seed, as each run takes hours.
+change of the other options. Four things differ from the scripts, and none of them changes the loss:
 
-**`published`** answers how much of a difference comes from our recipe. It uses the learning rate, epochs, KD rate,
+* each run uses one GPU and, where the script used two, twice the gradient accumulation;
+* the teacher is loaded with its adapter merged;
+* gradient checkpointing is off;
+* after each epoch the three responses per prompt of Dolly dev are sampled together, with the decoding and the metric
+  of the trainers (`trainer/dev_score.py`). The trainers call `generate` of transformers three times instead, which
+  took about two hours per run in our tests.
+
+The default is one training seed, as each run takes hours.
+
+### IMPACT's weight in `table3`, and `table3_perbatch`
+
+Look at the criteria of DSKD, SRA, E-SCOT and ResidualKD with IMPACT in `baselines/code/criterions/*_IMPACT.py`. The
+terms of the baseline are sums over tokens. The criterion divides the whole loss by the mean number of response tokens
+of a micro-batch, about 400 here. The alignment loss is a mean, so it is divided as well, and its effective weight is λ
+divided by that number. In the check runs `impact_loss` is 0.0024 for an alignment loss near 1. `table3` keeps this, as
+it is in the scripts, so `_IMPACT` minus `_matched` measures the published setting. DSKDv2 adds means to means and is
+not affected. ALM rescales its terms so that their gradients have the same norm, so a constant factor on one term has
+no effect there.
+
+`table3_perbatch` runs the IMPACT scripts of these four baselines again with `--alignment-per-batch`, which multiplies
+the alignment loss by the number of tokens before the division. IMPACT and PPD then have the weight λ, as in DSKDv2.
+The runs are called `NAME_IMPACT_perbatch` and `NAME_PPD_perbatch` and appear in the same table as the other runs of
+Table 3. The span and geometric terms of SRA are means over examples and are divided in the same way. The option
+leaves them as they are.
+
+### `published`
+
+It answers how much of a difference comes from our recipe. It uses the learning rate, epochs, KD rate,
 divergence and batch size of the IMPACT scripts, and PPD takes the weight, layers and temperature of IMPACT.
 
-**`analysis`** starts when the first three suites are done. It scores the teachers, the initial students and students
+### `analysis`
+
+It starts when the first three suites are done. It scores the teachers, the initial students and students
 that others have published, measures PPD's distance and the similarity of teacher and student on text that no run has
 seen, and compares responses with BERTScore and with Mistral-Small-24B as a judge. The judge needs 47 GB of downloads.
 
@@ -176,7 +220,7 @@ seen, and compares responses with BERTScore and with Mistral-Small-24B as a judg
 | `DSKDv2/code/ppd.py`, `criterions/dual_space_kd_v2_ppd.py` | PPD for the original DSKDv2 trainer |
 | `DSKDv2/code/ppd_plugin.py` | PPD as a replacement for the alignment loss in the baselines with IMPACT |
 | `trainer/` | a faster trainer for DSKDv2, IMPACT and PPD on one GPU. The frozen teacher runs once and its states are kept. `trainer/cuda/bin/nvcc` is a script that tells DeepSpeed the CUDA version on machines without the toolkit |
-| `baselines/` | DSKD, DSKDv2, ALM, SRA, E-SCOT and ResidualKD, alone and with IMPACT |
+| `baselines/` | DSKD, DSKDv2, ALM, SRA, E-SCOT and ResidualKD, alone and with IMPACT. `--alignment ppd` puts PPD in the place of IMPACT, `--alignment-per-batch` gives it its full weight, `--batched-dev-eval` samples the development set in large batches |
 | `runner/` | suites, scheduler, uploads and tables |
 | `tests/` | equality of the fast trainer and the original criteria (loss, maps and gradients), the scheduler, and the command lines of `table3` |
 

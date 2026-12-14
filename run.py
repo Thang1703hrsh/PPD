@@ -100,11 +100,11 @@ def check_suite(names):
         one = suites.stage(pair, "check", settings, seeds=(10,), together=6, **small)
         runs = {label: {f"check/{name}": cfg for name, cfg in own.items()} for label, own in one["runs"].items()}
         yield {**one, "name": f"check/{one['name']}", "runs": runs}
-    if "table3" in names:
+    steps = [per_batch for name, per_batch in (("table3", False), ("table3_perbatch", True)) if name in names]
+    if steps:
         tiny = dict(data="data/check/dolly", epochs=1, test=False, log_interval=1)
-        first = original.pretraining(**tiny)
         projector = None
-        for step in (first, original.stage((10,), **tiny)):
+        for step in (original.pretraining(**tiny), *(original.stage((10,), per_batch, **tiny) for per_batch in steps)):
             runs = {label: {f"check/{name}": cfg for name, cfg in own.items()} for label, own in step["runs"].items()}
             if projector:
                 for own in runs.values():
@@ -115,7 +115,7 @@ def check_suite(names):
 
 
 def check_command(args):
-    names = args.suites or ["tinyllama", "opt", "ablation", "table3"]
+    names = args.suites or ["tinyllama", "opt", "ablation", "table3", "table3_perbatch"]
     handle, gpus = lock(), visible_gpus(args.gpus)
     prepare(needed(names))
     shutil.rmtree(RUNS / "check", ignore_errors=True)  # a check always tests the present code
@@ -150,10 +150,10 @@ def status_command(args):
             path = RUNS / name / "train.log"
             lines = [x for x in path.read_text(encoding="utf-8", errors="ignore")[-4000:].splitlines() if x.strip()] if path.exists() else []
             print(f"GPU {job['gpu']}  {name} ({job['minutes']} min)" + (f"\n       {lines[-1][:180]}" if lines else "  waiting"))
-    print(f"\n{'suite':<12} {'stage':<36} finished")
+    print(f"\n{'suite':<16} {'stage':<36} finished")
     for name, suite in state["suites"].items():
         where = suite["error"] or ("done" if suite["done"] else suite["stage"] or "waits for other suites")
-        print(f"{name:<12} {where:<36} {suite['finished']}/{suite['total']}" + (f"  failed: {', '.join(suite['failed'])}" if suite["failed"] else ""))
+        print(f"{name:<16} {where:<36} {suite['finished']}/{suite['total']}" + (f"  failed: {', '.join(suite['failed'])}" if suite["failed"] else ""))
     if hub.enabled():
         print(f"\n{sum(1 for _ in hub.pending())} finished runs are not on the Hub yet. {hub.space():.0f} GB free.")
 
@@ -195,7 +195,7 @@ def main():
     p = sub.add_parser("prepare")
     p.add_argument("suites", nargs="*", metavar="SUITE", help=f"from {', '.join(known)}. The default is all")
     p = sub.add_parser("check", parents=[sharing, sending])
-    p.add_argument("suites", nargs="*", metavar="SUITE", help="from tinyllama, opt, ablation, table3")
+    p.add_argument("suites", nargs="*", metavar="SUITE", help="from tinyllama, opt, ablation, table3, table3_perbatch")
     p = sub.add_parser("run", parents=[sharing, sending])
     p.add_argument("suites", nargs="*", metavar="SUITE", help=f"from {', '.join(known)}, the first has priority")
     p.add_argument("--seeds", type=int, nargs="+", default=list(suites.SEEDS), help="training seeds")

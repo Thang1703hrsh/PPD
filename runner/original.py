@@ -1,11 +1,12 @@
 """Table 3: the published baselines with their own trainers, alone, with IMPACT and with PPD.
 
-`table3.json` holds the options of `baselines/scripts/gptxl/*.sh`. Three things differ from the scripts, and
+`table3.json` holds the options of `baselines/scripts/gptxl/*.sh`. Four things differ from the scripts, and
 none of them changes the objective:
 
 * one GPU per run. A script for two GPUs gets twice the gradient accumulation, so the batch is the same;
 * the teacher is loaded with its adapter already merged;
-* no gradient checkpointing, and larger batches when the development set is scored.
+* no gradient checkpointing;
+* the development set is sampled in larger batches after each epoch, see `trainer/dev_score.py`.
 """
 import json
 import os
@@ -22,20 +23,27 @@ from runner.models import ROOT, STORE, hub_name
 SETTINGS = json.loads((Path(__file__).parent / "table3.json").read_text(encoding="utf-8"))
 PAIR, STUDENT, TEACHER = "gpt2_1.5b", "gpt2_xl", "teacher_7b"
 BASELINES = ("DSKD", "DSKDv2", "ALM", "SRA", "E_SCOT", "ResidualKD")
+DIVIDED = ("DSKD", "SRA", "E_SCOT", "ResidualKD")  # divide the alignment loss by the number of response tokens
 PRETRAINING = "ResidualKD_pretrain"
 PROJECTOR = f"runs/{PAIR}/table3_pretraining/ResidualKD_s10/projector_best.pt"
 CHECKPOINT = re.compile(r"epoch(\d+)_step(\d+)_loss([\d.]+)_rougel([\d.]+)")
 SHARE = .5  # part of a GPU that one run occupies, see --per-gpu of run.py
 
 
-def variants():
+def variants(per_batch=False):
     """label: (entry of table3.json, options that differ from it).
 
     The scripts with IMPACT also change settings of the baseline itself, for example the KD rate. NAME_matched
     is the baseline with those settings, so the difference to NAME_IMPACT is the alignment loss alone.
     NAME_PPD is the script with IMPACT whose alignment loss is replaced, with the same weight and layers.
+
+    `per_batch` gives NAME_IMPACT_perbatch and NAME_PPD_perbatch instead: the same two scripts, with the alignment
+    loss at its full weight. See `build_alignment` in DSKDv2/code/ppd_plugin.py.
     """
     runs, result = SETTINGS["runs"], {}
+    if per_batch:
+        return {f"{name}_{loss}_perbatch": (f"{name}_IMPACT", {"alignment-per-batch": True, "alignment": loss.lower()})
+                for name in DIVIDED for loss in ("IMPACT", "PPD")}
     for name in BASELINES:
         alone, aligned = runs[name]["options"], runs[f"{name}_IMPACT"]["options"]
         changed = {k: aligned[k] for k in alone if k != "criterion" and aligned[k] != alone[k]}
@@ -54,11 +62,12 @@ def pretraining(**common):
             "runs": {"ResidualKD": {f"{PAIR}/table3_pretraining/ResidualKD_s10": cfg}}}
 
 
-def stage(seeds, **common):
+def stage(seeds, per_batch=False, **common):
     runs = {label: {f"{PAIR}/table3/{label}_s{seed}": {"kind": "original", "entry": entry, "options": options,
                                                        "seed": seed, **common} for seed in seeds}
-            for label, (entry, options) in variants().items()}
-    return {"name": f"{PAIR}/table3", "runs": runs, "settings": {}, "together": 1, "share": SHARE}
+            for label, (entry, options) in variants(per_batch).items()}
+    return {"name": f"{PAIR}/table3{'_perbatch' if per_batch else ''}", "runs": runs, "settings": {}, "together": 1,
+            "share": SHARE}
 
 
 def command(cfg, out):
@@ -70,7 +79,8 @@ def command(cfg, out):
         "base-path": ".", "model-path": f"models/{STUDENT}", "model-type": "gpt2",
         "teacher-model-path": f"models/{TEACHER}", "teacher-model-type": "qwen",
         "data-dir": cfg.get("data", "data/dolly") + "/", "save-dir": out.as_posix(), "seed": cfg["seed"],
-        "eval-batch-size": cfg.get("eval_batch", 64), "log-interval": cfg.get("log_interval", 10), "deepspeed": True,
+        "eval-batch-size": cfg.get("eval_batch", 64), "batched-dev-eval": cfg["entry"] != PRETRAINING,
+        "log-interval": cfg.get("log_interval", 10), "deepspeed": True,
         "deepspeed_config": here("baselines/configs/deepspeed/ds_config_bf16.json"), **cfg["options"],
     }
     if "epochs" in cfg:
@@ -94,7 +104,7 @@ def environment():
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     # The folder of the script comes first, so the code in DSKDv2 only adds ppd and ppd_plugin to the baselines.
-    paths = [ROOT / "baselines", ROOT / "DSKDv2/code", ROOT / "baselines/ALM/tokenkit-main"]
+    paths = [ROOT / "baselines", ROOT / "DSKDv2/code", ROOT / "baselines/ALM/tokenkit-main", ROOT / "trainer"]
     return {**os.environ, "RANK": "0", "LOCAL_RANK": "0", "WORLD_SIZE": "1", "MASTER_ADDR": "127.0.0.1",
             "MASTER_PORT": str(port), "PYTHONPATH": os.pathsep.join(map(str, paths)), "WANDB_DISABLED": "true",
             "TOKENIZERS_PARALLELISM": "false"}

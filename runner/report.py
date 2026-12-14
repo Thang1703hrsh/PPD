@@ -75,7 +75,7 @@ def grouped(rows, pair, stage):
 
 
 def order_table3(groups):
-    labels = [f"{b}{x}" for b in BASELINES for x in ("", "_matched", "_IMPACT", "_PPD")]
+    labels = [f"{b}{x}" for b in BASELINES for x in ("", "_matched", "_IMPACT", "_PPD", "_IMPACT_perbatch", "_PPD_perbatch")]
     return {label: groups[label] for label in labels if label in groups}
 
 

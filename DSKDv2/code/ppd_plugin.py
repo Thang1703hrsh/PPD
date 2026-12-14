@@ -17,8 +17,16 @@ from ppd import PairedPrefixAlignment, prefix_layout, prefix_terms, response_bou
 
 
 def build_alignment(args):
-    """The alignment loss that a `*_IMPACT` criterion adds to its baseline."""
-    return {"impact": IMPACTModule, "ppd": PPDModule}[getattr(args, "alignment", "impact")](args)
+    """The alignment loss that a `*_IMPACT` criterion adds to its baseline.
+
+    It is a mean over the batch. DSKDv2 adds it to other means. The criteria of the other baselines add it to sums over
+    tokens and divide everything by `batch_denom`, the number of response tokens, so it keeps 1 / batch_denom of its
+    weight. The published scripts train like this. With `--alignment-per-batch` (`per_batch`) those criteria multiply it
+    by batch_denom first. ALM needs no correction, as it gives the gradients of all its terms the same norm.
+    """
+    module = {"impact": IMPACTModule, "ppd": PPDModule}[getattr(args, "alignment", "impact")](args)
+    module.per_batch = getattr(args, "alignment_per_batch", False)
+    return module
 
 
 class PPDModule(PairedPrefixAlignment):

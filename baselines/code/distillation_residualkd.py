@@ -503,7 +503,10 @@ def evaluate(args, tokenizer, model, dataset, split, device, repeat_times=None):
             eval_info[key] = round(eval_info[key], 6)
 
     eval_res = {}
-    if args.eval_gen:
+    if args.eval_gen and split == "dev" and args.batched_dev_eval:
+        from dev_score import dev_score
+        eval_res = dev_score(args, tokenizer, model, repeat_times)
+    elif args.eval_gen:
         for i in range(repeat_times):
             for input_batch, output_batch, gen_data in dataloader:
                 dataset.move_to_device([gen_data], device)

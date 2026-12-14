@@ -36,7 +36,7 @@ for label, line in json.load(sys.stdin).items():
 class ArgumentTests(unittest.TestCase):
     def test_every_command_is_accepted(self):
         """The parser of each script knows all options and gets the values of table3.json."""
-        entries = {**original.variants(), original.PRETRAINING: (original.PRETRAINING, {})}
+        entries = {**original.variants(), **original.variants(per_batch=True), original.PRETRAINING: (original.PRETRAINING, {})}
         folders, parsed = {}, {}
         for label, (entry, options) in entries.items():
             line = original.command({"entry": entry, "options": options, "seed": 10}, Path("runs/x"))
@@ -52,7 +52,9 @@ class ArgumentTests(unittest.TestCase):
                 got = parsed[label]
                 for key, value in {**original.SETTINGS["runs"][entry]["options"], **options}.items():
                     self.assertIn(got[key.replace("-", "_")], (value, str(value)), key)
-                self.assertEqual(got.get("alignment", "impact"), "ppd" if label.endswith("_PPD") else "impact")
+                self.assertEqual(got.get("alignment", "impact"), "ppd" if "_PPD" in label else "impact")
+                self.assertEqual(got.get("alignment_per_batch", False), label.endswith("_perbatch"))
+                self.assertEqual(got["batched_dev_eval"], label != original.PRETRAINING)
 
 
 @unittest.skipUnless((STORE / "models/teacher_7b/ready").exists() and (STORE / "models/gpt2_xl/ready").exists(),
@@ -87,6 +89,12 @@ class BoundaryTests(unittest.TestCase):
             windows += max(len(at) - 2, 0)
         self.assertGreater(windows, 500)
 
+    def check_prompts(self, batch):
+        """The prompts of `generate` in the original trainers are those of trainer/fast_eval.py."""
+        for row, ids, mask in zip(self.rows, batch["input_ids"], batch["attention_mask"]):
+            expected = self.student(row["prompt"], add_special_tokens=False)["input_ids"][:256]
+            self.assertEqual(ids[mask.bool()].tolist(), expected)
+
     @patch("torch.distributed.get_rank", return_value=0)
     @patch("torch.distributed.get_world_size", return_value=1)
     def test_distillation_batches(self, *_):
@@ -99,8 +107,9 @@ class BoundaryTests(unittest.TestCase):
             args = arguments.get_args()
             args.data_dir = folder
             data = DistillDataset(args, "train", self.student, {"qwen": self.teacher})
-            model, _, _ = data.collate([data[i] for i in range(len(data))])
+            model, _, prompts = data.collate([data[i] for i in range(len(data))])
         self.check(model["input_ids"], model["teacher_qwen_input_ids"], model["raw_texts"])
+        self.check_prompts(prompts)
 
     def test_alm_batches(self):
         import numpy as np
@@ -108,8 +117,9 @@ class BoundaryTests(unittest.TestCase):
         args = SimpleNamespace(max_length=512, max_prompt_length=256, model_type="gpt2", teacher_model_type="qwen", alm_bias_threshold=.1)
         collate = alm.ALMCollator(self.student, self.teacher, None, None, None, None, args)
         with patch.object(alm, "get_unconstrained_alignments", lambda **_: (np.zeros(1), np.zeros(1))):
-            model, _, _ = collate(self.rows)
+            model, _, prompts = collate(self.rows)
         self.check(model["input_ids"], model["teacher_qwen_input_ids"], model["raw_texts"])
+        self.check_prompts(prompts)
 
 
 if __name__ == "__main__":

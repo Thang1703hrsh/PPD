@@ -117,6 +117,8 @@ class ResidualKD_IMPACT(ResidualKD):
             input_data["attention_mask"],
             input_data[f"teacher_{teacher_key}_attention_mask"],
         )
+        if self.impact.per_batch:
+            impact_loss = impact_loss * batch_denom
 
         loss = residualkd_loss + self.lambda_impact * impact_loss
         log["impact_loss"] = impact_loss

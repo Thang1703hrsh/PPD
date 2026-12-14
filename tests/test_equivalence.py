@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import torch
@@ -685,6 +686,49 @@ class EvaluationTests(unittest.TestCase):
         mask = torch.cat([enc["attention_mask"], torch.ones_like(forced[:, :1])], 1)
         rest = fast_eval.sample_batch(self.qwen, forced, mask, 7, 307, greedy=True)
         self.assertTrue(torch.equal(banned[:, 1:], rest))
+
+    def test_development_score_of_the_original_trainers(self):
+        """The score is that of the merged adapter. The student and the random numbers of its training stay as they were."""
+        import dev_score
+        from peft import LoraConfig, get_peft_model
+        base = AutoModelForCausalLM.from_pretrained(Path(self.tmp.name) / "m")
+        student = get_peft_model(base, LoraConfig(r=4, lora_alpha=8, lora_dropout=.1, target_modules=["c_attn", "c_proj"],
+                                                  fan_in_fan_out=True, task_type="CAUSAL_LM"))
+        with torch.no_grad():
+            for name, p in student.named_parameters():
+                if "lora_" in name:
+                    p.normal_(0, .3)
+        student.train()
+        before, random_state = {k: v.clone() for k, v in student.state_dict().items()}, torch.get_rng_state()
+        prompts = [r["prompt"][:30] for r in self.rows]
+        seen = []
+        def sample(model, tokenizer, prompts, *args, **options):
+            seen.append((model, len(prompts)))
+            return fast_eval.generate(model, tokenizer, prompts, *args, **options)
+        with tempfile.TemporaryDirectory() as folder, patch.object(dev_score, "generate", sample):
+            (Path(folder) / "dev.jsonl").write_text("".join(json.dumps({**r, "prompt": p}) + "\n" for r, p in zip(self.rows, prompts)),
+                                                    encoding="utf-8")
+            args = SimpleNamespace(data_dir=folder, dev_num=2, seed=10, max_length=fast_eval.MAX_PROMPT + 30,
+                                   max_prompt_length=fast_eval.MAX_PROMPT)
+            got = dev_score.dev_score(args, self.tok, student, 3, batch=8)
+            again = dev_score.dev_score(args, self.tok, student, 3, batch=8)
+        self.assertEqual(got, again)
+        self.assertEqual(len(got["runs"]), 3)
+        self.assertAlmostEqual(got["rougeL"], sum(got["runs"]) / 3, places=3)
+        self.assertIsNot(seen[0][0], student)
+        self.assertEqual(seen[0][1], len(self.rows))  # every row, as in the trainers, whatever --dev-num says
+        with self.assertRaises(ValueError):
+            dev_score.dev_score(SimpleNamespace(**{**vars(args), "max_prompt_length": 128}), self.tok, student, 3)
+        self.assertTrue(student.training)
+        self.assertTrue(torch.equal(random_state, torch.get_rng_state()))
+        for name, value in student.state_dict().items():
+            self.assertTrue(torch.equal(value, before[name]), name)
+        student.eval()
+        with torch.no_grad():
+            enc = self.tok(prompts[0], return_tensors="pt")
+            expected, merged = student(**enc).logits, seen[0][0].eval()(**enc).logits
+        self.assertTrue(torch.allclose(expected, merged, atol=1e-3, rtol=1e-3))
+        self.assertFalse(torch.allclose(expected, self.model(**enc).logits, atol=1e-1))  # the adapter matters
 
     def test_raw_responses(self):
         """`raw` returns the sampled text unchanged and which responses ended by themselves."""

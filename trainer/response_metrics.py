@@ -83,10 +83,10 @@ def match(c, r):
     return float(2 * p * q / (p + q))
 
 
-def bertscore(store, runs, generations=(10,), name="FacebookAI/roberta-large", layer=17):
+def bertscore(store, runs, generations=(10,), name="FacebookAI/roberta-large", revision="main", layer=17):
     """F1 of BERTScore with the default model and layer of its reference implementation, best over references."""
-    tok = AutoTokenizer.from_pretrained(name)
-    model = AutoModel.from_pretrained(name, num_hidden_layers=layer, torch_dtype=torch.float16).cuda().eval()
+    tok = AutoTokenizer.from_pretrained(name, revision=revision)
+    model = AutoModel.from_pretrained(name, revision=revision, num_hidden_layers=layer, torch_dtype=torch.float16).cuda().eval()
     result = {run: {} for run in runs}
     for data, path in TEST_SETS.items():
         answers = load_rows(Path(store) / "data" / path)[1]

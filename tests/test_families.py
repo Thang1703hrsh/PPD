@@ -7,6 +7,7 @@ Models are random and tiny. The tokenizers come from `store/models`, so the test
 """
 import itertools
 import json
+import math
 import sys
 import tempfile
 import unittest
@@ -46,6 +47,27 @@ class Pair:
         _, cls.rows = reference.sample_rows()
         with_real_tokenizer(cls.root / "s", MODELS / cls.student, cls.student_kind, 24, 2)
         with_real_tokenizer(cls.root / "t", MODELS / cls.teacher, cls.teacher_kind, 32, 3)
+
+    def test_reports(self, *_):
+        """The analyses of held-out text run for this pair, with the layers that Block Influence chooses."""
+        import alignment_report
+        import structure_report
+        data = self.root / "data"
+        data.mkdir(exist_ok=True)
+        rows, _ = reference.sample_rows()
+        for name, part in (("train", rows[:24]), ("dev", rows[24:40])):
+            (data / f"{name}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in part), encoding="utf-8")
+        options = dict(layers=2, limit=16, batch=4, device="cpu", dtype=torch.float32,
+                       student_type=self.student_type, teacher_type=self.teacher_type)
+        initial, teacher = str(self.root / "s"), str(self.root / "t")
+        aligned = alignment_report.report({"again": initial}, initial, teacher, str(data), calibration=24, **options)
+        shaped = structure_report.structure({"again": initial}, initial, teacher, str(data), **options)
+        for result in (aligned, shaped):
+            self.assertEqual(len(result["layers"]), 2)
+            self.assertGreater(result["examples"], 0)
+            self.assertEqual(result["students"]["initial"], result["students"]["again"])  # the same checkpoint
+        self.assertGreater(aligned["with_window"], 0)
+        self.assertTrue(math.isfinite(aligned["students"]["initial"]["nll"]))
 
     def test_base(self, *_):
         for objective in ("forward_kl", "skewed_reverse_kl"):

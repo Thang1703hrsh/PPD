@@ -196,6 +196,8 @@ def add_hp_args(parser: argparse.ArgumentParser):
                        help="Comma-separated Rényi orders α")
 
     # IMPACT hyperparameters
+    group.add_argument("--alignment-per-batch", action="store_true",
+                       help="do not divide the alignment loss by the number of tokens, see ppd_plugin.build_alignment")
     group.add_argument("--alignment", choices=("impact", "ppd"), default="impact",
                        help="loss that the *_IMPACT criteria add to their baseline, weighted by --impact-lambda")
     group.add_argument("--ppd-calibration", type=int, default=1024,
@@ -297,6 +299,8 @@ def add_gen_args(parser: argparse.ArgumentParser):
     group.add_argument("--num-beams", type=int, default=1)
     group.add_argument("--temperature", type=float, default=1)
     group.add_argument("--eval-gen-repeat-times", type=int, default=3)
+    group.add_argument("--batched-dev-eval", action="store_true",
+                       help="sample all responses for the development set together, see trainer/dev_score.py")
     
     return parser
 

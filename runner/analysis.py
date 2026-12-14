@@ -60,7 +60,7 @@ def bertscore(cfg, out, shared):
     """BERTScore of stored responses, see trainer/response_metrics.py."""
     from response_metrics import bertscore as score
 
-    result = score(".", stored(cfg["runs"]), name=ROBERTA[0])
+    result = score(".", stored(cfg["runs"]), name=ROBERTA[0], revision=ROBERTA[1])
     means = {run: {k: sum(map(sum, v)) / sum(map(len, v)) for k, v in sets.items()} for run, sets in result.items()}
     (out / "per_example.json").write_text(json.dumps(result))
     return {"config": cfg, "mean": means}

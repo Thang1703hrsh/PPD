@@ -141,6 +141,18 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(names[0], "gpt2_1.5b/table3_pretraining/ResidualKD_s10")
         self.assertEqual(len(names), 1 + 22)
 
+    def test_weighted_runs_join_the_table(self):
+        """They start after table3 and stand next to the runs with the same baseline."""
+        every = suites.suites()
+        self.run_suites({name: every[name] for name in ("table3", "table3_perbatch")})
+        names = [name for _, names in self.started for name in names]
+        self.assertEqual(len(names), 1 + 22 + 8)
+        self.assertTrue(all(name.endswith("_perbatch_s10") for name in names[-8:]))
+        with patch.object(report, "repetition", lambda folder: 1.):
+            text = (report.write() / "tables.md").read_text(encoding="utf-8")
+        labels = [line.split(" | ")[0].strip("| ") for line in text.splitlines() if line.startswith("| ResidualKD")]
+        self.assertEqual(labels[:5], [f"ResidualKD{x}" for x in ("", "_IMPACT", "_PPD", "_IMPACT_perbatch", "_PPD_perbatch")])
+
     def test_names_are_unique_and_complete(self):
         chosen = suites.suites()
         seen = []
@@ -279,16 +291,19 @@ class CudaHomeTests(unittest.TestCase):
 class CommandTests(unittest.TestCase):
     def test_command_lines(self):
         """Every entry of Table 3 gives arguments that its script accepts."""
-        for label, (entry, options) in original.variants().items():
+        for label, (entry, options) in {**original.variants(), **original.variants(per_batch=True)}.items():
             cfg = {"entry": entry, "options": options, "seed": 20}
             line = original.command(cfg, Path("runs/x"))
             with self.subTest(label=label):
                 value = lambda key: line[line.index(f"--{key}") + 1]
                 self.assertEqual((value("seed"), value("save-dir"), value("peft-lora-r")), ("20", "runs/x", "256"))
-                self.assertEqual("--alignment" in line, label.endswith("_PPD"))
+                alignment = value("alignment") if "--alignment" in line else "impact"
+                self.assertEqual(alignment, "ppd" if "_PPD" in label else "impact")
+                self.assertEqual("--alignment-per-batch" in line, label.endswith("_perbatch"))
+                self.assertIn("--batched-dev-eval", line)
                 self.assertNotIn("--gradient-checkpointing", line)
                 self.assertEqual(int(value("batch-size")) * int(value("gradient-accumulation-steps")),
-                                 16 if label in ("DSKD", "ResidualKD", "ResidualKD_IMPACT", "ResidualKD_PPD") else 8)
+                                 16 if label == "DSKD" or entry.startswith("ResidualKD") else 8)
                 self.assertFalse([x for x in line if "/tmp" in x])
 
     def test_history(self):

@@ -10,6 +10,8 @@ sys.path.append(str(ROOT / "trainer"))  # at the end, so it hides no module of t
 import cuda_home  # noqa: E402,F401  before anything that imports deepspeed
 
 STORE = Path(os.environ.get("STORE") or ROOT / "store").resolve()  # models, data, runs and results
+if not {"HF_HOME", "HF_HUB_CACHE"} & set(os.environ):
+    os.environ["HF_HUB_CACHE"] = str(STORE / "cache")  # the models of the analyses, 48 GB that a home folder may not have
 
 # name: (Hugging Face repository with an optional folder, revision). A LoRA adapter is followed by the same
 # two fields of its base model, and the two are stored as one merged model.

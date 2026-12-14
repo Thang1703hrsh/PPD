@@ -167,6 +167,12 @@ def table3_suite(seeds):
     yield original.stage(seeds)
 
 
+def table3_perbatch_suite(seeds):
+    """IMPACT and PPD in the four baselines that divide the alignment loss by the number of tokens, without that."""
+    yield original.pretraining()
+    yield original.stage(seeds, per_batch=True)
+
+
 def analysis_suite(seeds):
     """Scores of teachers, initial and published students, then analyses of the stored runs."""
     score = lambda name: {"kind": "evaluate", "model": f"models/{name}", "seeds": list(GENERATION_SEEDS)}
@@ -204,6 +210,7 @@ def suites(seeds=SEEDS, table3_seeds=SEEDS[:1]):
         "analysis": (analysis_suite(seeds), ("tinyllama", "opt", "ablation")),
         "table3": (table3_suite(table3_seeds), ()),
         "published": (published_suite(PUBLISHED_RECIPES, seeds), ()),
+        "table3_perbatch": (table3_perbatch_suite(table3_seeds), ("table3",)),
     }
 
 
@@ -212,6 +219,7 @@ NEEDS = {  # models of every suite
     "opt": ["teacher_7b", "opt"],
     "ablation": ["teacher_mcw", "gpt2_medium"],
     "table3": ["teacher_7b", "gpt2_xl"],
+    "table3_perbatch": ["teacher_7b", "gpt2_xl"],
     "published": ["teacher_mcw", "gpt2_medium", "teacher_mistral", "tinyllama", "teacher_7b", "opt"],
     "analysis": ["teacher_mistral", "teacher_7b", "teacher_mcw", "tinyllama", "opt", "gpt2_medium", *PUBLISHED],
 }

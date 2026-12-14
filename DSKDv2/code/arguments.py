@@ -264,6 +264,8 @@ def add_gen_args(parser: argparse.ArgumentParser):
     group.add_argument("--num-beams", type=int, default=1)
     group.add_argument("--temperature", type=float, default=1)
     group.add_argument("--eval-gen-repeat-times", type=int, default=3)
+    group.add_argument("--batched-dev-eval", action="store_true",
+                       help="sample all responses for the development set together, see trainer/dev_score.py")
     
     return parser
 

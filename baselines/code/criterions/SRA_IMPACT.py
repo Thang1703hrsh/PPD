@@ -126,6 +126,8 @@ class SRA_IMPACT(SRA):
             list(teacher_out.hidden_states),
             s_offsets, t_offsets, stu_mask, tea_mask,
         )
+        if self.impact.per_batch:
+            impact_loss = impact_loss * batch_denom
 
         loss = sra_loss + self.lambda_impact * impact_loss
         log["kd_loss"] = kd_loss

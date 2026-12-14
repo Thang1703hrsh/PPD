@@ -68,6 +68,8 @@ class DualSpaceKDWithIMPACT(DualSpaceKDWithCMA):
             stu_mask,
             tea_mask,
         )
+        if self.impact.per_batch:
+            impact_loss = impact_loss * batch_denom
 
         loss = dskd_loss + self.lambda_impact * impact_loss
         log["nll_loss"] = ce_loss
