@@ -61,9 +61,27 @@ tail -f store/runs/tinyllama_1.1b/final/ppd_s10/train.log
   `--per-gpu` changes that number.
 * 128 GB of RAM or more. One H200 with three runs of Table 3 worked with 64 GB in our tests.
 * Disk: about 120 GB for the models (72 GB for training, 48 GB for the judge and RoBERTa of `analysis`) and up to
-  400 GB for trained students. Set `STORE` in `.env` to a folder with enough space. `--free-disk` deletes the local weights of tuning and ablation runs after their upload, which saves
-  about half of it.
+  400 GB for trained students. Set `STORE` in `.env` to a folder with enough space. `--free-disk` deletes the local
+  weights of tuning and ablation runs after their upload, which saves about half of it.
 * Access to huggingface.co. All models are public and pinned to one revision in `runner/models.py`.
+
+## How long it takes
+
+These times come from short runs on one H200 (GPT2-340M: on an H100), multiplied out to whole runs.
+
+| Run | Time per run |
+|---|---|
+| GPT2-340M, own recipe (`ablation`) | about 4 min |
+| TinyLLaMA-1.1B, own recipe | about 7 min |
+| OPT-2.7B, own recipe | about 12 min |
+| TinyLLaMA-1.1B and OPT-2.7B, recipe of the IMPACT scripts (`published`) | about 32 and 42 min |
+| Table 3 with two runs per GPU: ALM, SRA, E-SCOT | 4 to 5 h |
+| Table 3: DSKD, ResidualKD | 6 to 8 h |
+| Table 3: DSKDv2 | about 15 h, as its trainer samples student responses for half of the batches |
+
+All suites together need about 135 GPU hours, so about three days on two H200. `table3` takes about 70 of them and
+`table3_perbatch` about 23. A run of Table 3 scores Dolly dev after each of its 15 epochs, which takes one to two
+minutes.
 
 ## Hugging Face Hub
 
@@ -186,6 +204,12 @@ change of the other options. Four things differ from the scripts, and none of th
 
 The default is one training seed, as each run takes hours.
 
+ALM weights its terms by the inverse norm of their gradients at the last layer of the student. In a test of 60 steps
+its cross-entropy term got a weight near 0 (`gradmag_weight_sft` in `steps.jsonl`), and the development score of
+`ALM_IMPACT` stayed near that of the initial student, while the other baselines rose from about 8 to about 21. The IMPACT
+paper reports an average test ROUGE-L of 17.4 for ALM after 15 epochs. If ALM ends far below that, this weighting is
+the place to look.
+
 ### IMPACT's weight in `table3`, and `table3_perbatch`
 
 Look at the criteria of DSKD, SRA, E-SCOT and ResidualKD with IMPACT in `baselines/code/criterions/*_IMPACT.py`. The
@@ -209,9 +233,9 @@ divergence and batch size of the IMPACT scripts, and PPD takes the weight, layer
 
 ### `analysis`
 
-It starts when the first three suites are done. It scores the teachers, the initial students and students
-that others have published, measures PPD's distance and the similarity of teacher and student on text that no run has
-seen, and compares responses with BERTScore and with Mistral-Small-24B as a judge. The judge needs 47 GB of downloads.
+It starts when the first three suites are done. It scores the teachers, the initial students and students that others
+have published. On text that no run has seen, it measures PPD's distance and the similarity of teacher and student. It
+compares responses with BERTScore and with Mistral-Small-24B as a judge, which needs 47 GB of downloads.
 
 ## The code
 
@@ -222,7 +246,7 @@ seen, and compares responses with BERTScore and with Mistral-Small-24B as a judg
 | `trainer/` | a faster trainer for DSKDv2, IMPACT and PPD on one GPU. The frozen teacher runs once and its states are kept. `trainer/cuda/bin/nvcc` is a script that tells DeepSpeed the CUDA version on machines without the toolkit |
 | `baselines/` | DSKD, DSKDv2, ALM, SRA, E-SCOT and ResidualKD, alone and with IMPACT. `--alignment ppd` puts PPD in the place of IMPACT, `--alignment-per-batch` gives it its full weight, `--batched-dev-eval` samples the development set in large batches |
 | `runner/` | suites, scheduler, uploads and tables |
-| `tests/` | equality of the fast trainer and the original criteria (loss, maps and gradients), the scheduler, and the command lines of `table3` |
+| `tests/` | equality of the fast trainer and the original criteria (loss, maps and gradients), the scheduler, the command lines of `table3`, the development score of the original trainers, and the analyses for every pair of model families |
 
 `bash tests/run.sh` runs the tests on the CPU. Those for OPT and TinyLLaMA need `python run.py prepare` first.
 
@@ -237,11 +261,10 @@ PYTHONPATH=../trainer python ../trainer/fast_distill.py --method ppd --student m
 
 ## When something goes wrong
 
-* **A run fails.** It is repeated once. The others go on. `status` names it, and the reason is at the end of its
-  `train.log`. The next `run.py run` tries it again.
-* **Out of memory in `table3`.** Start again with `--per-gpu 1`.
-* **Out of memory while scoring.** Lower `eval_batch` in `runner/suites.py`. Runs whose settings have changed are
-  trained again, and their old folder is renamed to `<name>.old1`.
-* **`another run.py run uses …`.** A scheduler is still active. `status` shows its age, and the lock ends with its process.
-* **A process dies without `error.txt`.** The first lines of its output are in `store/queue/*.log`. The system may have
-  stopped it because the memory of the machine was full, which `dmesg` shows.
+| What happens | What to do |
+|---|---|
+| A run fails | It is repeated once, and the others go on. `status` names it, and the reason is at the end of its `train.log`. The next `run.py run` tries it again |
+| Out of memory in `table3` | Start again with `--per-gpu 1` |
+| Out of memory while scoring | Lower `eval_batch` in `runner/suites.py`. Runs whose settings have changed are trained again, and their old folder is renamed to `<name>.old1` |
+| `another run.py run uses …` | A scheduler is still active. `status` shows its age, and the lock ends with its process |
+| A process dies without `error.txt` | The first lines of its output are in `store/queue/*.log`. The system may have stopped it because the memory of the machine was full, which `dmesg` shows |
