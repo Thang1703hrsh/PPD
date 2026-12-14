@@ -816,11 +816,15 @@ class FlatAdamW:
     `averages` are exponents g. Each keeps a running average of the iterates in which step t
     has a weight proportional to t^g, so its width scales with the length of training
     (g = 0 is the plain mean, larger values favour the end).
+
+    The foreach and fused kernels of torch 2.6 count the elements of a tensor with 32 bits. Beyond 2^31 elements
+    they silently read and write other memory, so no flat tensor gets more than LIMIT. OPT-2.7B needs several.
     """
+    LIMIT = 2 ** 30
 
     def __init__(self, groups, total_steps, clip, lr_min=1e-7, schedule="cosine", averages=()):
         self.flat, self.grad, masters = [], [], []
-        for params, lr, decay in groups:
+        for params, lr, decay in self.split(groups):
             size = sum(p.numel() for p in params)
             flat = torch.empty(size, dtype=params[0].dtype, device=params[0].device)
             grad, offset = torch.zeros_like(flat), 0
@@ -839,6 +843,17 @@ class FlatAdamW:
         self.total, self.clip, self.lr_min, self.steps = total_steps, clip, lr_min, 0
         self.schedule = schedule
         self.averages = {g: [m.detach().clone() for m in self.masters()] for g in averages}
+
+    def split(self, groups):
+        """The same groups, cut into parts of at most LIMIT elements."""
+        for params, lr, decay in groups:
+            part, size = [], 0
+            for p in params:
+                if part and size + p.numel() > self.LIMIT:
+                    yield part, lr, decay
+                    part, size = [], 0
+                part, size = [*part, p], size + p.numel()
+            yield part, lr, decay
 
     def masters(self):
         return [g["params"][0] for g in self.optimizer.param_groups]
@@ -1090,7 +1105,10 @@ class Meter:
 
 
 class StepLog:
-    """Every scalar of every step as one JSON line. The GPU values are fetched in blocks."""
+    """Every scalar of every step as one JSON line. The GPU values are fetched in blocks.
+
+    The run ends with an error when the loss or its gradient is not finite.
+    """
 
     def __init__(self, path, done, block=50):
         lines = path.read_text().splitlines() if path.exists() else []
@@ -1108,10 +1126,16 @@ class StepLog:
             return
         device = next(v.device for _, _, values in self.rows for v in values if v.dim() == 0)
         numbers = iter(torch.stack([v.to(device) for _, _, values in self.rows for v in values]).tolist())
+        broken = None
         with self.path.open("a") as f:
             for host, names, _ in self.rows:
-                f.write(json.dumps({**host, **{n: float(f"{next(numbers):.6g}") for n in names}}) + "\n")
+                row = {**host, **{n: float(f"{next(numbers):.6g}") for n in names}}
+                f.write(json.dumps(row) + "\n")
+                if broken is None and not math.isfinite(row["loss"] + row["gnorm"]):
+                    broken = row["step"]
         self.rows = []
+        if broken is not None:
+            raise FloatingPointError(f"the loss or its gradient is not finite at step {broken}, see {self.path.name}")
 
 
 def run(cfg, bi_cache=None, on_epoch=None, shared=None):

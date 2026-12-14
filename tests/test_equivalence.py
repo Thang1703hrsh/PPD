@@ -449,6 +449,14 @@ class ProjectionTests(unittest.TestCase):
 class OptimizerTests(unittest.TestCase):
     def test_matches_torch(self):
         """Flat masters follow clip_grad_norm_ + AdamW + cosine annealing on the parameters."""
+        self.compare(2)
+
+    def test_matches_torch_in_parts(self):
+        """The same for a model with more elements than one tensor may have."""
+        with patch.object(fast.FlatAdamW, "LIMIT", 10):
+            self.compare(4)
+
+    def compare(self, tensors):
         torch.manual_seed(0)
         make = lambda: torch.nn.Sequential(torch.nn.Linear(6, 8), torch.nn.Tanh(), torch.nn.Linear(8, 3))
         a, b = make(), make()
@@ -457,6 +465,7 @@ class OptimizerTests(unittest.TestCase):
         split = lambda m: [[m[0].weight, m[2].weight], [m[0].bias, m[2].bias]]
         groups = [(split(a)[0], 1e-2, .01), (split(a)[1], 2e-2, 0.)]
         engine = fast.FlatAdamW(groups, 20, clip=.5, averages=(0., 2.))
+        self.assertEqual(len(engine.masters()), tensors)
         iterates = []
         adam = torch.optim.AdamW([{"params": split(b)[0], "lr": 1e-2, "weight_decay": .01},
                                   {"params": split(b)[1], "lr": 2e-2, "weight_decay": 0.}])
@@ -482,6 +491,20 @@ class OptimizerTests(unittest.TestCase):
                 torch.testing.assert_close(p.detach(), q, rtol=1e-4, atol=1e-6)
         for p, q in zip(a.parameters(), b.parameters()):
             torch.testing.assert_close(p, q, rtol=1e-4, atol=1e-6)
+
+
+class StepLogTests(unittest.TestCase):
+    def test_a_broken_run_ends(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "steps.jsonl"
+            log = fast.StepLog(path, 0, block=3)
+            for step, value in enumerate((1., float("nan"), 2.), 1):
+                row = {"step": step}, {"loss": torch.tensor(value), "gnorm": torch.tensor(1.)}
+                if step < 3:
+                    log.add(*row)
+            with self.assertRaisesRegex(FloatingPointError, "step 2"):
+                log.add(*row)
+            self.assertEqual(len(path.read_text().splitlines()), 3)
 
 
 def fake_bi_scores(teacher, *_, **__):

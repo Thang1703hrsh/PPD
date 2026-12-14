@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 python="${PYTHON:-python3}"
+unset PYTHONPATH PYTHONHOME  # pip would take packages from there for installed ones
 "$python" - <<'PY'
 import sys
 if not (3, 10) <= sys.version_info[:2] <= (3, 12):

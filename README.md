@@ -51,7 +51,8 @@ tail -f store/runs/tinyllama_1.1b/final/ppd_s10/train.log
 
 ## What the server needs
 
-* NVIDIA GPUs with a driver that supports CUDA 12.4 (550 or newer). Python 3.10, 3.11 or 3.12.
+* NVIDIA GPUs with a driver that supports CUDA 12.4 (550 or newer). The CUDA toolkit is not needed.
+* Python 3.10, 3.11 or 3.12.
 * The GPUs are used one run at a time, except in `table3`, where two runs share a GPU. `--per-gpu` changes that number.
 * Disk: about 110 GB for the models and up to 400 GB for trained students. Set `STORE` in `.env` to a folder with
   enough space. `--free-disk` deletes the local weights of tuning and ablation runs after their upload, which saves
@@ -174,7 +175,7 @@ seen, and compares responses with BERTScore and with Mistral-Small-24B as a judg
 |---|---|
 | `DSKDv2/code/ppd.py`, `criterions/dual_space_kd_v2_ppd.py` | PPD for the original DSKDv2 trainer |
 | `DSKDv2/code/ppd_plugin.py` | PPD as a replacement for the alignment loss in the baselines with IMPACT |
-| `trainer/` | a faster trainer for DSKDv2, IMPACT and PPD on one GPU. The frozen teacher runs once and its states are kept |
+| `trainer/` | a faster trainer for DSKDv2, IMPACT and PPD on one GPU. The frozen teacher runs once and its states are kept. `trainer/cuda/bin/nvcc` is a script that tells DeepSpeed the CUDA version on machines without the toolkit |
 | `baselines/` | DSKD, DSKDv2, ALM, SRA, E-SCOT and ResidualKD, alone and with IMPACT |
 | `runner/` | suites, scheduler, uploads and tables |
 | `tests/` | equality of the fast trainer and the original criteria (loss, maps and gradients), the scheduler, and the command lines of `table3` |
