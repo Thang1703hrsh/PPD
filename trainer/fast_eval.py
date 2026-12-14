@@ -17,6 +17,8 @@ from pathlib import Path
 import torch
 import torch.nn.functional as F
 
+from families import BufferedCache, core, fuse_gelu
+
 MAX_LENGTH = 512
 MAX_PROMPT = 256
 TEST_SETS = {
@@ -59,12 +61,6 @@ def ban_repeated_ngrams(scores, history, n, rows=None):
     return scores.scatter_add_(1, windows[..., -1], penalty)
 
 
-def fuse_gelu(model):
-    """transformers computes the GELU of GPT-2 in eight steps. This is the same function in one kernel."""
-    for block in model.transformer.h:
-        block.mlp.act = torch.nn.GELU(approximate="tanh")
-
-
 class GPT2Decoder:
     """GPT-2 with a preallocated KV cache, which transformers 4.51 would copy at every step.
 
@@ -73,7 +69,7 @@ class GPT2Decoder:
 
     def __init__(self, model, buffer, copies):
         fuse_gelu(model)
-        self.net, self.config, self.buffer, self.copies = model.transformer, model.config, buffer, copies
+        self.net, self.config, self.buffer, self.copies = core(model).transformer, model.config, buffer, copies
         self.cache = None
 
     @staticmethod
@@ -115,22 +111,33 @@ class GPT2Decoder:
 
 
 class CachedDecoder:
-    """Any causal model through the transformers cache."""
+    """Any causal model. Without a buffer it uses the cache of transformers, which the tests compare with."""
 
-    def __init__(self, model, copies):
-        self.base, self.cache, self.copies = model.base_model, None, copies
+    def __init__(self, model, buffer, copies):
+        self.model, self.base, self.cache = model, model.base_model, None
+        self.buffer, self.copies = buffer, copies
+
+    @staticmethod
+    def row_size(model, length):
+        return math.prod(BufferedCache.shape(model.config, 1, length))
 
     def __call__(self, tokens, mask, position, length):
         first = self.cache is None
+        if first and self.buffer is not None:
+            self.cache = BufferedCache(self.model.config, self.buffer, len(tokens), self.copies, length)
         out = self.base(input_ids=tokens, attention_mask=mask, position_ids=position,
                         past_key_values=self.cache, use_cache=True)
         self.cache = out.past_key_values
-        if first and self.copies > 1:
+        if first and self.copies > 1 and self.buffer is None:
             self.cache.batch_repeat_interleave(self.copies)
         return out.last_hidden_state[:, -1]
 
     def select(self, keep):
-        self.cache.batch_select_indices(keep)
+        (self.cache.batch_select_indices if self.buffer is None else self.cache.select)(keep)
+
+
+def decoder_class(model):
+    return GPT2Decoder if model.config.model_type == "gpt2" else CachedDecoder
 
 
 @torch.inference_mode()
@@ -139,10 +146,10 @@ def sample_batch(model, input_ids, attention_mask, max_new_tokens, eos, ngram=0,
     """Sample one left-padded batch. Returns [B * copies, max_new_tokens], padded with EOS.
 
     The copies of a prompt are neighbours. `ban` holds one token per row that may not come first.
-    `guard` is a mask of the rows that `ngram` applies to. `buffer` is memory for GPT2Decoder.
+    `guard` is a mask of the rows that `ngram` applies to. `buffer` is memory for the keys and values.
     """
     device, head = input_ids.device, model.get_output_embeddings()
-    decoder = CachedDecoder(model, copies) if buffer is None else GPT2Decoder(model, buffer, copies)
+    decoder = (CachedDecoder if buffer is None else decoder_class(model))(model, buffer, copies)
     tokens, read = input_ids, attention_mask  # the first step reads each prompt once
     position = (attention_mask.cumsum(-1) - 1).masked_fill(attention_mask == 0, 1)
     input_ids, attention_mask = (x.repeat_interleave(copies, 0) for x in (input_ids, attention_mask))
@@ -205,13 +212,13 @@ def generate(model, tokenizer, prompts, seed, batch_size, ngram=6, greedy=False,
     was_training, start, buffer = model.training, 0, None
     model.eval()
     generator = torch.Generator(device).manual_seed(seed)  # leaves the dropout stream alone
-    row_size = lambda i: GPT2Decoder.row_size(model, len(encoded[i]) + max_new_tokens)
-    if model.config.model_type == "gpt2" and order:
+    row_size = lambda i: decoder_class(model).row_size(model, len(encoded[i]) + max_new_tokens)
+    if order:
         rows = min(batch_size, copies * len(order))
         if device.type == "cuda":
             torch.cuda.empty_cache()
             # A row also needs its logits and a share of the states while its prompt is read.
-            extra = 16 * model.config.vocab_size + 30 * len(encoded[order[0]]) * model.config.n_embd // copies
+            extra = 16 * model.config.vocab_size + 30 * len(encoded[order[0]]) * model.config.hidden_size // copies
             rows = min(rows, int(.93 * torch.cuda.mem_get_info()[0]
                                  / (row_size(order[0]) * weight.element_size() + extra)))
         buffer = torch.empty(row_size(order[0]) * copies * math.ceil(max(rows, 1) / copies),

@@ -1,3 +1,4 @@
+import json
 import numpy as np
 import os
 import time
@@ -58,6 +59,20 @@ def save_rank(log_str, save_path, rank=0):
 def print_rank(*args, rank=0, **kwargs):
     if not dist.is_initialized() or dist.get_rank() == rank:
         print(*args, **kwargs)
+
+
+def append_metrics(args, logging_output):
+    """Append the mean of every logged value since the last call to steps.jsonl in the output folder."""
+    if not getattr(args, "save_dir", None) or (dist.is_initialized() and dist.get_rank() != 0):
+        return
+    row = {}
+    for key, value in logging_output.items():
+        if not isinstance(value, (list, tuple)):
+            row[key] = value
+        elif len(value):
+            row[key] = sum(map(float, value)) / len(value)
+    with open(os.path.join(args.save_dir, "steps.jsonl"), "a") as f:
+        f.write(json.dumps(row, default=float) + "\n")
 
 
 def log_rank(content, rank=0):

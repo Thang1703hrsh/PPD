@@ -5,7 +5,7 @@ Loss = (1 - kd_rate) * L_CE + kd_rate * L_E-SCOT + lambda_impact * L_BPIA
 
 import torch
 from .E_SCOT import E_SCOT
-from impact_utils import IMPACTModule
+from ppd_plugin import build_alignment
 
 
 class E_SCOT_IMPACT(E_SCOT):
@@ -13,7 +13,7 @@ class E_SCOT_IMPACT(E_SCOT):
     def __init__(self, args, padding_id=-100):
         super().__init__(args, padding_id=padding_id)
         self.lambda_impact = getattr(args, "impact_lambda", 1.0)
-        self.impact = IMPACTModule(args)
+        self.impact = build_alignment(args)
 
     def forward(self, distiller, input_data, output_data, logging_output, batch_denom):
         self.impact.prepare(distiller)

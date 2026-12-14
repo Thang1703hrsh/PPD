@@ -1,4 +1,5 @@
 import torch
+from impact_utils import SplitText
 import os
 import json
 import numpy as np
@@ -58,7 +59,7 @@ class DistillDataset(Dataset):
                                      + [self.student_tokenizer.eos_token_id]
                 tokenized_data = {
                     "student_input_ids": student_prompt_ids + [seg] + student_response_ids,
-                    "raw_text": data["prompt"] + data["output"],
+                    "raw_text": SplitText(data["prompt"], data["output"]),
                 }
 
                 s_offsets, s_prompt_tok_len = compute_separate_offsets(

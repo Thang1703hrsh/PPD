@@ -22,7 +22,9 @@ from transformers.integrations import HfDeepSpeedConfig
 
 from arguments import get_args
 from distiller import Distiller
+from impact_utils import SplitText
 from utils import (
+    append_metrics,
     initialize,
     get_optimizer,
     get_learning_rate_scheduler,
@@ -298,7 +300,7 @@ class ALMCollator:
             "alm_loss_mask_teacher": torch.from_numpy(alm_loss_mask_teacher),
             "space_mask_student": self.space_mask_student,
             "space_mask_teacher": self.space_mask_teacher,
-            "raw_texts": [samp["prompt"] + samp["output"] for samp in samples],
+            "raw_texts": [SplitText(samp["prompt"], samp["output"]) for samp in samples],
         }
 
         if self.model_type in ["gpt2"]:
@@ -542,6 +544,7 @@ def finetune(
 
             if logging_output["global_step"] % args.log_interval == 0:
                 logging_output["lr"] = lr_scheduler.get_last_lr()[0]
+                append_metrics(args, logging_output)
                 get_log(logging_output)
                 epoch_loss += sum(logging_output["loss"])
                 epoch_nll_loss += sum(logging_output["nll_loss"])

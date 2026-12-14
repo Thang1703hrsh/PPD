@@ -196,6 +196,10 @@ def add_hp_args(parser: argparse.ArgumentParser):
                        help="Comma-separated Rényi orders α")
 
     # IMPACT hyperparameters
+    group.add_argument("--alignment", choices=("impact", "ppd"), default="impact",
+                       help="loss that the *_IMPACT criteria add to their baseline, weighted by --impact-lambda")
+    group.add_argument("--ppd-calibration", type=int, default=1024,
+                       help="training examples used to fit the orthogonal maps of --alignment ppd")
     group.add_argument("--impact-lambda", type=float, default=1.0,
                        help="Weight for IMPACT alignment loss")
     group.add_argument("--impact-top-k", type=int, default=4,

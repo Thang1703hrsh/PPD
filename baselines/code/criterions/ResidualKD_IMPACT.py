@@ -5,7 +5,8 @@ IMPACT is only added during Stage 2 (when projectors are available).
 
 import torch
 from .ResidualKD import ResidualKD
-from impact_utils import IMPACTModule, compute_text_offsets
+from impact_utils import compute_text_offsets
+from ppd_plugin import build_alignment
 
 
 class ResidualKD_IMPACT(ResidualKD):
@@ -13,7 +14,7 @@ class ResidualKD_IMPACT(ResidualKD):
     def __init__(self, args, padding_id=-100):
         super().__init__(args, padding_id=padding_id)
         self.lambda_impact = getattr(args, "impact_lambda", 1.0)
-        self.impact = IMPACTModule(args)
+        self.impact = build_alignment(args)
 
     def forward(self, distiller, input_data, output_data, logging_output, batch_denom):
         self.impact.prepare(distiller)

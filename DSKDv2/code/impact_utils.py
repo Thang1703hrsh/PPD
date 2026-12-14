@@ -633,7 +633,32 @@ def build_impact_alignment_pairs(
     return pairs, align_mode, layer_mode
 
 
+class SplitText(str):
+    """prompt + response as one string that remembers where the response starts."""
+
+    def __new__(cls, prompt, response):
+        text = super().__new__(cls, prompt + response)
+        text.prompt, text.response = prompt, response
+        return text
+
+    def __getnewargs__(self):
+        return self.prompt, self.response
+
+
+class Offsets(list):
+    """Character offsets that remember their tokenizer and text, for ppd_plugin."""
+
+    source = None
+
+
 def compute_text_offsets(tokenizer, text, max_length=None):
+    """Character offsets of the tokens of `text`, see _text_offsets."""
+    offsets = Offsets(_text_offsets(tokenizer, text, max_length))
+    offsets.source = tokenizer, text
+    return offsets
+
+
+def _text_offsets(tokenizer, text, max_length=None):
     """Compute character-level offsets for each token in text.
 
     Returns list of (start, end) tuples. Handles fast and slow tokenizers.

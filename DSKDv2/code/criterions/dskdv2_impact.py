@@ -5,7 +5,8 @@ Criterion keys: dual_space_kd_v2_impact (preferred), dual_space_kd_v2_ipact (leg
 
 import torch
 from .dual_space_kd_v2_with_exact_token_alignment import DualSpaceKDV2WithETA
-from impact_utils import IMPACTModule, compute_text_offsets
+from impact_utils import compute_text_offsets
+from ppd_plugin import build_alignment
 
 
 class DualSpaceKDV2WithIMPACT(DualSpaceKDV2WithETA):
@@ -14,7 +15,7 @@ class DualSpaceKDV2WithIMPACT(DualSpaceKDV2WithETA):
     def __init__(self, args, padding_id=-100):
         super().__init__(args, padding_id=padding_id)
         self.lambda_impact = getattr(args, "impact_lambda", 1.0)
-        self.impact = IMPACTModule(args)
+        self.impact = build_alignment(args)
 
     def forward(self, distiller, batch, logging_output):
         self.impact.prepare(distiller)

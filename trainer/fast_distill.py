@@ -1,6 +1,6 @@
 """Single-GPU trainer for PPD, DSKDv2 and IMPACT with a cached frozen teacher.
 
-The objective is the one in DSKDv2/code/criterions. `test_equivalence.py` checks that
+The objective is the one in DSKDv2/code/criterions. `tests/test_equivalence.py` checks that
 loss and gradients match those criteria. What changes is the cost of a step.
 
 * The teacher is frozen and teacher forced, so its states are computed once.
@@ -14,6 +14,7 @@ import copy
 import gc
 import json
 import math
+import os
 import random
 import shutil
 import subprocess
@@ -36,9 +37,10 @@ import arguments
 from criterions.dual_space_kd_v2_with_exact_token_alignment import align_sequences
 from criterions.various_divergence import VariousDivergence
 from distiller import Distiller
-from fast_eval import DEV_SETS, SEEDS, TEST_SETS, Evaluator, format_result, fuse_gelu, generate
+from families import core, embedding_modules, fuse_gelu, no_decay, packed_states
+from fast_eval import DEV_SETS, SEEDS, TEST_SETS, Evaluator, format_result, generate
 from impact_utils import (
-    build_impact_alignment_pairs, calibrate_bi_scores_offline, compute_vocab_projection,
+    build_impact_alignment_pairs, calibrate_bi_scores_offline, compute_ppl_layer_scores, compute_vocab_projection,
     load_impact_calib_prompts,
 )
 from ppd import response_boundaries, shared_indices
@@ -51,6 +53,8 @@ EPS = 1e-6
 class Config:
     student: str = ""
     teacher: str = ""
+    student_type: str = "gpt2"  # gpt2 | opt | tinyllama
+    teacher_type: str = "qwen"  # qwen | mistral
     data: str = ""
     extra: str = ""  # further training examples, such as the teacher's own responses from app.branch
     out: str = ""
@@ -61,11 +65,12 @@ class Config:
     weight: float = 0.25
     segments: float = 0.0  # weight of PPD's likelihood term on segments that token alignment misses
     segment_objective: str = ""  # divergence of that term, `objective` when empty
-    layers: int = 6  # number of teacher layers chosen by Block Influence
+    layers: int = 6  # number K of teacher layers
+    select: str = "BI"  # BI | BI-uniform | PPL | first | last | random | all: how they are chosen, see select_pairs
     layer_pairs: str = ""  # "12-6,16-8" aligns these teacher and student layers with equal weights instead
     tau: float = 2.0
     ridge: float = 1.0
-    projection: str = "vocab"  # vocab (IMPACT's ridge map) | procrustes | ridge, see calibrate_projections
+    projection: str = "vocab"  # vocab (IMPACT's ridge map) | procrustes | ridge | random, see calibrate_projections
     calibration: int = 1024  # training examples used to fit the two state-based maps
     kd_rate: float = 0.8
     kd_temperature: float = 2.0
@@ -104,6 +109,7 @@ class Config:
     save_every: int = 5
     diagnose: int = 0
     log_every: int = 200
+    log_steps: bool = True  # write every loss term of every step to steps.jsonl
 
 
 def reference_args(cfg, criterion=None, dtype="bf16"):
@@ -117,8 +123,8 @@ def reference_args(cfg, criterion=None, dtype="bf16"):
     default = {"base": "dual_space_kd_v2_with_eta", "ppd": "dual_space_kd_v2_ppd",
                "impact": "dual_space_kd_v2_impact"}[cfg.method]
     args.__dict__.update(
-        model_path=cfg.student, teacher_model_path=cfg.teacher, model_type="gpt2",
-        teacher_model_type="qwen", model_dtype=dtype, criterion=criterion or default,
+        model_path=cfg.student, teacher_model_path=cfg.teacher, model_type=cfg.student_type,
+        teacher_model_type=cfg.teacher_type, model_dtype=dtype, criterion=criterion or default,
         data_dir=cfg.data, init_t2s_projector=True, init_s2t_projector=True, topk_vocab=-1,
         kd_rate=cfg.kd_rate, kd_temperature=cfg.kd_temperature, kd_objective=cfg.objective,
         skew_lambda=cfg.skew, ppd_lambda=cfg.weight, ppd_mode=cfg.mode, impact_lambda=cfg.weight,
@@ -271,7 +277,8 @@ def forward_padded(model, sequences, device, hidden_states):
     for b, x in enumerate(sequences):
         ids[b, :len(x) - 1] = torch.from_numpy(x[:-1])
         mask[b, :len(x) - 1] = 1
-    body = model.transformer if hasattr(model, "transformer") else model.base_model
+    net = core(model)
+    body = net.transformer if hasattr(net, "transformer") else net.base_model
     return body(input_ids=ids.to(device), attention_mask=mask.to(device),
                 output_hidden_states=hidden_states, use_cache=False)
 
@@ -578,21 +585,6 @@ def pack(lengths):
     return place, (len(used), width)
 
 
-def packed_states(model, ids, position, owner):
-    """Hidden states of a packed batch as `output_hidden_states` returns them.
-
-    A token sees the earlier tokens of its own sequence. GPT2Model only accepts padding masks,
-    so this calls its blocks directly.
-    """
-    body = model.transformer
-    visible = owner[:, None, :, None].eq(owner[:, None, None, :]).tril()
-    states = [body.drop(body.wte(ids) + body.wpe(position))]
-    for block in body.h:
-        states.append(block(states[-1], attention_mask=visible)[0])
-    states[-1] = body.ln_f(states[-1])
-    return states
-
-
 class Objective:
     def __init__(self, cfg, distiller, examples, pairs, device, chunk=256):
         self.cfg, self.examples, self.device, self.chunk = cfg, examples, device, chunk
@@ -896,11 +888,10 @@ class FlatAdamW:
 
 def parameter_groups(cfg, student, projector):
     """The same decay split as utils.get_optimizer_params, plus the projector."""
-    skip = ("bias", "ln_f.weight", "ln_1.weight", "ln_2.weight", "ln_cross_attn")
     named = [(n, p) for n, p in student.named_parameters() if p.requires_grad]
     groups = [
-        ([p for n, p in named if not any(s in n for s in skip)], cfg.lr, cfg.weight_decay),
-        ([p for n, p in named if any(s in n for s in skip)], cfg.lr, 0.0),
+        ([p for n, p in named if not no_decay(n)], cfg.lr, cfg.weight_decay),
+        ([p for n, p in named if no_decay(n)], cfg.lr, 0.0),
         (list(projector.parameters()), cfg.projector_lr, 0.01),
     ]
     return [g for g in groups if g[0]]  # LoRA has no second group
@@ -911,11 +902,26 @@ def parameter_groups(cfg, student, projector):
 # ---------------------------------------------------------------------------
 
 def select_pairs(cfg, distiller, device, cache_file=None):
-    """Teacher layer, student layer and weight, from Block Influence on 256 training prompts."""
+    """Teacher layer, student layer and weight.
+
+    * BI: the K layers with the largest Block Influence on 256 training prompts, with softmax weights.
+    * BI-uniform: the same layers with equal weights.
+    * PPL: the K layers whose states predict the next token worst, as in IMPACT's ablation.
+    * first, last, random: K layers with equal weights. `random` depends on the training seed.
+    * all: every student layer with the teacher layer of the same relative depth.
+    """
     if cfg.layer_pairs:
         chosen = [tuple(map(int, pair.split("-"))) for pair in cfg.layer_pairs.split(",")]
         return [(l, m, 1 / len(chosen)) for l, m in chosen]
     teacher, student = distiller.teacher_model, distiller.student_model
+    depth = teacher.config.num_hidden_layers, student.config.num_hidden_layers
+    if cfg.select not in ("BI", "BI-uniform"):
+        if cfg.select not in ("PPL", "first", "last", "random", "all"):
+            raise ValueError(f"unknown layer selection {cfg.select}")
+        scores = ppl_scores(cfg, distiller, device) if cfg.select == "PPL" else None
+        return build_impact_alignment_pairs(
+            "1-1" if cfg.select == "all" else "BI", cfg.select, [torch.zeros(1)] * 2, cfg.layers, *depth,
+            bi_tau=cfg.tau, random_seed=cfg.seed, precomputed_layer_scores=scores)[0]
     if cache_file is not None and cache_file.exists():
         scores = torch.tensor(json.loads(cache_file.read_text()))
     else:
@@ -925,12 +931,20 @@ def select_pairs(cfg, distiller, device, cache_file=None):
         if cache_file is not None:
             cache_file.parent.mkdir(parents=True, exist_ok=True)
             cache_file.write_text(json.dumps(scores.tolist()))
-    dummy = [torch.zeros(1)] * 2
     pairs, _, _ = build_impact_alignment_pairs(
-        "BI", "BI", dummy, cfg.layers, teacher.config.num_hidden_layers,
-        student.config.num_hidden_layers, bi_tau=cfg.tau, precomputed_layer_scores=scores,
-    )
-    return pairs
+        "BI", "BI", [torch.zeros(1)] * 2, cfg.layers, *depth, bi_tau=cfg.tau, precomputed_layer_scores=scores)
+    return [(l, m, 1 / len(pairs)) for l, m, _ in pairs] if cfg.select == "BI-uniform" else pairs
+
+
+@torch.no_grad()
+def ppl_scores(cfg, distiller, device, count=64):
+    """Mean next-token loss of every teacher layer on the first training examples."""
+    total, tokenizer = 0., distiller.teacher_tokenizer
+    for row in read_rows(Path(cfg.data) / "train.jsonl", count):
+        ids = tokenizer(row["prompt"] + row["output"], add_special_tokens=False)["input_ids"][:MAX_LENGTH]
+        states = forward_padded(distiller.teacher_model, [np.asarray(ids, dtype=np.int64)], device, True).hidden_states
+        total = total + compute_ppl_layer_scores(states, distiller.teacher_model, torch.tensor([ids[1:]], device=device))
+    return (total / count).float().cpu()
 
 
 def plain(student):
@@ -939,7 +953,8 @@ def plain(student):
 
 
 def save_student(student, tokenizer, path):
-    state = {k: v.detach().cpu().clone() for k, v in student.state_dict().items() if k != "lm_head.weight"}
+    tied = student.config.tie_word_embeddings  # the output layer is then stored as the token embedding
+    state = {k: v.detach().cpu().clone() for k, v in student.state_dict().items() if not (tied and k == "lm_head.weight")}
     student.save_pretrained(path, state_dict=state)
     tokenizer.save_pretrained(path)
 
@@ -1013,6 +1028,10 @@ def teacher_targets(cfg, distiller, examples, device, bi_cache):
         pairs = select_pairs(cfg, distiller, device, bi_cache)
         if cfg.projection == "vocab":
             projections = [compute_vocab_projection(teacher, student, t_tok, s_tok, lambda_reg=cfg.ridge)] * len(pairs)
+        elif cfg.projection == "random":  # orthonormal columns, a control for the two fitted maps
+            size = teacher.config.hidden_size, student.config.hidden_size
+            projections = [torch.linalg.qr(torch.randn(size, generator=torch.Generator().manual_seed(cfg.seed + k)))[0]
+                           .to(device) for k in range(len(pairs))]
         else:
             projections = calibrate_projections(cfg.projection, student, teacher, examples, pairs, device,
                                                 cfg.calibration)
@@ -1036,8 +1055,9 @@ class Meter:
         self.marks, self.process = [], None
         if shutil.which("nvidia-smi"):
             self.log = tempfile.TemporaryFile("w+")
+            own = os.environ.get("CUDA_VISIBLE_DEVICES", "")
             self.process = subprocess.Popen(
-                ["nvidia-smi", "--query-gpu=timestamp,utilization.gpu,power.draw", "--format=csv,noheader,nounits",
+                ["nvidia-smi", *(["-i", own] if own else []), "--query-gpu=timestamp,utilization.gpu,power.draw", "--format=csv,noheader,nounits",
                  "-lms", "500"], stdout=self.log, stderr=subprocess.DEVNULL)
             weakref.finalize(self, self.process.terminate)  # also when the run fails
 
@@ -1062,6 +1082,31 @@ class Meter:
                 continue  # a cut line, or a sample from before the first mark
         self.log.close()
         return {k: dict(zip(("busy", "watts"), np.mean(v, 0).round(1).tolist())) for k, v in phases.items()}
+
+
+class StepLog:
+    """Every scalar of every step as one JSON line. The GPU values are fetched in blocks."""
+
+    def __init__(self, path, done, block=50):
+        lines = path.read_text().splitlines() if path.exists() else []
+        kept = [line for line in lines if json.loads(line)["step"] <= done]  # a resumed run repeats some steps
+        path.write_text("".join(line + "\n" for line in kept))
+        self.path, self.block, self.rows = path, block, []
+
+    def add(self, host, values):
+        self.rows.append((host, list(values), [torch.as_tensor(v, dtype=torch.float32).detach() for v in values.values()]))
+        if len(self.rows) >= self.block:
+            self.flush()
+
+    def flush(self):
+        if not self.rows:
+            return
+        device = next(v.device for _, _, values in self.rows for v in values if v.dim() == 0)
+        numbers = iter(torch.stack([v.to(device) for _, _, values in self.rows for v in values]).tolist())
+        with self.path.open("a") as f:
+            for host, names, _ in self.rows:
+                f.write(json.dumps({**host, **{n: float(f"{next(numbers):.6g}") for n in names}}) + "\n")
+        self.rows = []
 
 
 def run(cfg, bi_cache=None, on_epoch=None, shared=None):
@@ -1092,8 +1137,8 @@ def run(cfg, bi_cache=None, on_epoch=None, shared=None):
     student, teacher = distiller.student_model, distiller.teacher_model.eval()
     s_tok, t_tok = distiller.student_tokenizer, distiller.teacher_tokenizer
     if cfg.freeze_embeddings:
-        student.transformer.wte.requires_grad_(False)
-        student.transformer.wpe.requires_grad_(False)
+        for module in embedding_modules(student):
+            module.requires_grad_(False)
     log(f"models ready in {time.time() - began:.0f}s")
 
     rows = read_rows(Path(cfg.data) / "train.jsonl", cfg.train_limit)
@@ -1152,6 +1197,7 @@ def run(cfg, bi_cache=None, on_epoch=None, shared=None):
     log(f"{total} steps, {per_epoch} per epoch")
     data_seed = cfg.seed if cfg.data_seed < 0 else cfg.data_seed
     train_seconds = 0.0
+    steplog = StepLog(out / "steps.jsonl", engine.steps) if cfg.log_steps else None
     for epoch in range(first_epoch, cfg.epochs):
         started, sums, counts, steps = time.time(), {}, {}, 0
         order = torch.randperm(len(examples), generator=torch.Generator().manual_seed(data_seed + epoch)).tolist()
@@ -1180,6 +1226,7 @@ def run(cfg, bi_cache=None, on_epoch=None, shared=None):
             micro = {j: order[j * cfg.batch:(j + 1) * cfg.batch]
                      for j in range(k * cfg.accumulation, (k + 1) * cfg.accumulation)}
             labels = sum(len(examples.rows[i]["s"]) - examples.rows[i]["ps"] for m in micro.values() for i in m)
+            terms = {}  # what this step logs, averaged over its microbatches
             for j, indices in micro.items():
                 stride = objective.rng.choice((1, 2)) if cfg.mode == "multiscale" else 1
                 if j in sampled:
@@ -1196,13 +1243,22 @@ def run(cfg, bi_cache=None, on_epoch=None, shared=None):
                 if cfg.diagnose and engine.steps % cfg.diagnose == 0 and cfg.method != "base":
                     diagnose(engine, base, aux)
                 ((base + cfg.weight * aux) / cfg.accumulation).backward()
-                record_values({f"op_{n}": v for n, v in info.items()} if j in sampled else info)
-            record_values({"gnorm": engine.step()})
+                info = {f"op_{n}": v for n, v in info.items()} if j in sampled else info
+                record_values(info)
+                for n, v in {"loss": (base + cfg.weight * aux).detach(), **info}.items():
+                    terms[n] = terms.get(n, 0) + v / len(micro)
+            norm = engine.step()
+            record_values({"gnorm": norm})
             steps += 1
+            if steplog is not None:
+                steplog.add({"step": engine.steps, "epoch": epoch + 1, "lr": engine.optimizer.param_groups[0]["lr"],
+                             "tokens": labels}, {**terms, "gnorm": norm})
             if engine.steps % cfg.log_every == 0:
                 done = time.time() - started
                 log(f"epoch {epoch + 1} step {engine.steps}/{total} {1000 * done / steps:.0f} ms/step " +
                     " ".join(f"{n} {v:.4f}" for n, v in averages().items()))
+        if steplog is not None:
+            steplog.flush()
         if gpu:
             torch.cuda.synchronize()
         if rollouts is not None:

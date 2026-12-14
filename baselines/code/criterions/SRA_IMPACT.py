@@ -7,7 +7,8 @@ interpolated prefix increment alignment are applied simultaneously.
 import torch
 from .SRA import SRA
 from sra_span_utils import get_span_hidden_states
-from impact_utils import IMPACTModule, compute_text_offsets
+from impact_utils import compute_text_offsets
+from ppd_plugin import build_alignment
 
 
 class SRA_IMPACT(SRA):
@@ -15,7 +16,7 @@ class SRA_IMPACT(SRA):
     def __init__(self, args, padding_id=-100):
         super().__init__(args, padding_id=padding_id)
         self.lambda_impact = getattr(args, "impact_lambda", 1.0)
-        self.impact = IMPACTModule(args)
+        self.impact = build_alignment(args)
 
     def forward(self, distiller, input_data, output_data, logging_output, batch_denom):
         self.impact.prepare(distiller)

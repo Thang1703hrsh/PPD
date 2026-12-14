@@ -7,7 +7,8 @@ IMPACT adds boundary-interpolated prefix increment alignment on top.
 import torch
 
 from .DSKD import DualSpaceKDWithCMA
-from impact_utils import IMPACTModule, compute_text_offsets
+from impact_utils import compute_text_offsets
+from ppd_plugin import build_alignment
 
 
 class DualSpaceKDWithIMPACT(DualSpaceKDWithCMA):
@@ -16,7 +17,7 @@ class DualSpaceKDWithIMPACT(DualSpaceKDWithCMA):
     def __init__(self, args, padding_id=-100):
         super().__init__(args, padding_id=padding_id)
         self.lambda_impact = getattr(args, "impact_lambda", 1.0)
-        self.impact = IMPACTModule(args)
+        self.impact = build_alignment(args)
         print("--------------Using DSKD + IMPACT ----------------")
 
     def forward(self, distiller, input_data, output_data, logging_output, batch_denom):

@@ -1,4 +1,5 @@
 import torch
+from impact_utils import SplitText
 import os
 import json, jsonlines
 import numpy as np
@@ -280,7 +281,7 @@ class DistillDataset(Dataset):
                     )
                     tokenized_data = {
                         "student_input_ids": student_prompt_ids + [seg] + student_response_ids,
-                        "raw_text": data["prompt"] + data["output"],
+                        "raw_text": SplitText(data["prompt"], data["output"]),
                     }
 
                     if self.teacher_tokenizer is not None:

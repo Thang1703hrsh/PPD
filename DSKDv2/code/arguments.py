@@ -140,6 +140,10 @@ def add_hp_args(parser: argparse.ArgumentParser):
     group.add_argument("--ppd-mode", choices=["paired", "multiscale", "single", "separate"], default="paired",
                        help="Joint cosine, sampled stride 1/2, single spans, or two independent cosines")
     # Share the existing layer selection, calibration and projection settings.
+    group.add_argument("--alignment", choices=("impact", "ppd"), default="impact",
+                       help="loss that the *_IMPACT criteria add to their baseline, weighted by --impact-lambda")
+    group.add_argument("--ppd-calibration", type=int, default=1024,
+                       help="training examples used to fit the orthogonal maps of --alignment ppd")
     group.add_argument("--impact-lambda", "--ipact-lambda", dest="impact_lambda", type=float, default=1.0)
     group.add_argument("--impact-top-k", "--ipact-top-k", "--ppd-top-k", dest="impact_top_k", type=int, default=4)
     group.add_argument("--impact-bi-tau", "--ipact-bi-tau", "--ppd-bi-tau", dest="impact_bi_tau", type=float, default=1.0)

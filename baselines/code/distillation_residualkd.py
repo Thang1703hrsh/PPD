@@ -30,6 +30,7 @@ from distiller import Distiller
 from data_utils.distill_datasets import DistillDataset
 from residualkd_utils import ProjectorTA, ProjectorSA, ProjectorAS
 from utils import (
+    append_metrics,
     initialize,
     get_optimizer,
     get_learning_rate_scheduler,
@@ -244,6 +245,7 @@ def finetune(
 
             if logging_output["global_step"] % args.log_interval == 0:
                 logging_output["lr"] = lr_scheduler.get_last_lr()[0]
+                append_metrics(args, logging_output)
                 get_log(logging_output)
 
                 epoch_loss += sum(logging_output["loss"])

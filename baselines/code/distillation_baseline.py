@@ -1,4 +1,4 @@
-﻿import time
+import time
 import os
 import torch
 import torch.nn as nn
@@ -20,6 +20,7 @@ from arguments import get_args
 from distiller import Distiller
 from data_utils.distill_datasets import DistillDataset
 from utils import (
+    append_metrics,
     initialize,
     get_optimizer, 
     get_learning_rate_scheduler,
@@ -193,6 +194,7 @@ def finetune(
                 logging_output["lr"] = lr_scheduler.get_last_lr()[0]
                 if args.projector_config_path:
                     logging_output["projector_lr"] = lr_scheduler.get_last_lr()[-1]
+                append_metrics(args, logging_output)
                 get_log(logging_output)
                 epoch_loss += sum(logging_output["loss"])
                 epoch_nll_loss += sum(logging_output["nll_loss"])
