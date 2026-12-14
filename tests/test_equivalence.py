@@ -1,6 +1,6 @@
-"""Check the fast pipeline against the original DSKDv2 code. CPU, offline, about a minute.
+"""Check the trainer against the original DSKDv2 code. CPU, offline, about a minute.
 
-    python -m unittest discover -s modal_ppd -p "test_*.py"
+    python -m unittest tests.test_equivalence
 """
 import itertools
 import json
@@ -16,7 +16,7 @@ import torch
 import torch.distributed as dist
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "modal_ppd"), str(ROOT / "DSKDv2/code"), str(ROOT / "DSKDv2/tests")]
+sys.path[:0] = [str(ROOT / "trainer"), str(ROOT / "DSKDv2/code"), str(ROOT / "tests")]
 
 import alignment_report
 import fast_distill as fast
@@ -25,7 +25,7 @@ from criterions import build_criterion
 from data_utils.distill_datasets import DistillDataset
 from distiller import Distiller
 from impact_utils import compute_vocab_projection
-from test_ppd_integration import make_model
+from tiny import make_model
 from transformers import (AutoModelForCausalLM, AutoTokenizer, GenerationConfig, Qwen2Config,
                           Qwen2ForCausalLM)
 
@@ -84,12 +84,16 @@ class ObjectiveTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def compare(self, **options):
-        cfg = fast.Config(student=str(self.root / "s"), teacher=str(self.root / "t"),
+    student_type, teacher_type = "gpt2", "gpt2"
+
+    def compare(self, plugin=False, **options):
+        cfg = fast.Config(student_type=self.student_type, teacher_type=self.teacher_type,
+                          student=str(self.root / "s"), teacher=str(self.root / "t"),
                           data=str(self.root), weight=.7, layers=2, ridge=2., **options)
-        args = fast.reference_args(cfg, dtype="fp32")
-        args.teacher_model_type = "gpt2"
+        args = fast.reference_args(cfg, "dual_space_kd_v2_impact" if plugin else None, dtype="fp32")
         args.max_length, args.max_prompt_length, args.impact_bi_calib_samples = LENGTH, PROMPT, 3
+        if plugin:
+            args.alignment, args.ppd_calibration = "ppd", cfg.calibration
         model = Distiller(args, CPU).eval()
         for name, p in model.student_model.named_parameters():
             if "lora_B" in name:  # starts at zero, which would hide the gradient of A
@@ -100,17 +104,22 @@ class ObjectiveTests(unittest.TestCase):
         examples = fast.Examples([r["prompt"] for r in self.rows], [r["output"] for r in self.rows],
                                  model.student_tokenizer, model.teacher_tokenizer,
                                  impact=cfg.method == "impact")
-        pairs, projection = [], None
+        pairs, projections = [], []
         if cfg.method != "base":
-            module = criterion.ppd if cfg.method == "ppd" else criterion.impact
+            module = criterion.impact if plugin or cfg.method == "impact" else criterion.ppd
             with patch.object(fast, "load_impact_calib_prompts",
                               lambda path, max_samples: [r["prompt"] for r in self.rows[:3]]):
                 pairs = fast.select_pairs(cfg, model, CPU)
-            projection = compute_vocab_projection(model.teacher_model, model.student_model,
-                                                  model.teacher_tokenizer, model.student_tokenizer,
-                                                  lambda_reg=cfg.ridge)
-            torch.testing.assert_close(projection, module._W_proj)
-        cache = fast.TeacherCache(examples, model.teacher_model, [projection] * len(pairs), pairs, cfg.method, CPU,
+            if plugin:
+                projections = fast.calibrate_projections("procrustes", model.student_model, model.teacher_model, examples,
+                                                         pairs, CPU, cfg.calibration)
+                for a, b in zip(projections, module.maps):
+                    torch.testing.assert_close(a, b, rtol=1e-3, atol=1e-4)
+            else:
+                projections = [compute_vocab_projection(model.teacher_model, model.student_model, model.teacher_tokenizer,
+                                                        model.student_tokenizer, lambda_reg=cfg.ridge)] * len(pairs)
+                torch.testing.assert_close(projections[0], module._W_proj)
+        cache = fast.TeacherCache(examples, model.teacher_model, projections, pairs, cfg.method, CPU,
                                   "cpu", torch.float32, budget=150)
         objective = fast.Objective(cfg, model, examples, pairs, CPU, chunk=50)
         stride = objective.rng.choice((1, 2)) if cfg.mode == "multiscale" else 1
@@ -298,6 +307,11 @@ class ObjectiveTests(unittest.TestCase):
     def test_impact(self, *_):
         self.compare(method="impact")
 
+    def test_plugin(self, *_):
+        """The criterion with IMPACT and `--alignment ppd` is the trainer's PPD with the fitted maps."""
+        for seed in (10, 11):
+            self.compare(method="ppd", projection="procrustes", calibration=5, seed=seed, plugin=True)
+
     def test_lora(self, *_):
         for method in ("base", "ppd", "impact"):
             with self.subTest(method=method):
@@ -481,7 +495,7 @@ def fake_bi_scores(teacher, *_, **__):
 @patch.object(fast_eval, "MAX_PROMPT", PROMPT)
 @patch.object(fast, "calibrate_bi_scores_offline", fake_bi_scores)
 class RunTests(unittest.TestCase):
-    """The whole training function on tiny models. It runs every branch the Modal jobs use."""
+    """The whole training function on tiny models. It runs every branch that the suites use."""
 
     @classmethod
     def setUpClass(cls):

@@ -208,7 +208,7 @@ class Scheduler:
                 self.advance()
                 self.start()
                 self.write_state()
-                if not self.running and all(suite.done or not suite.started for suite in self.suites):
+                if all(suite.done for suite in self.suites):
                     break
                 time.sleep(self.poll)
         finally:

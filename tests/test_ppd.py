@@ -6,7 +6,7 @@ from pathlib import Path
 import torch
 from torch.nn import functional as F
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "code"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "DSKDv2/code"))
 from ppd import prefix_layout, prefix_terms, response_boundaries, shared_indices
 
 
