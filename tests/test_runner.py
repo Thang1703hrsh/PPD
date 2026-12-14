@@ -162,6 +162,99 @@ class SchedulerTests(unittest.TestCase):
         self.assertIn("base_model: facebook/opt-2.7b", cards["opt_2.7b"])
 
 
+class FakeHub:
+    """Takes uploads as the Hub does, with the real rule for ignored files."""
+    online = True
+
+    def __init__(self):
+        FakeHub.files, FakeHub.private = {}, {}
+
+    def whoami(self):
+        return {"name": "someone"}
+
+    def create_repo(self, repo, private, exist_ok):
+        self.private[repo] = private
+
+    def upload_folder(self, repo_id, folder_path, path_in_repo, commit_message, ignore_patterns=None):
+        from huggingface_hub.utils import filter_repo_objects
+        if not self.online:
+            raise ConnectionError("no network")
+        names = [p.relative_to(folder_path).as_posix() for p in Path(folder_path).rglob("*") if p.is_file()]
+        for name in filter_repo_objects(names, ignore_patterns=ignore_patterns):
+            self.files.setdefault(repo_id, set()).add(f"{path_in_repo}/{name}")
+
+    def upload_file(self, repo_id, path_or_fileobj, path_in_repo, commit_message):
+        self.files.setdefault(repo_id, set()).add(path_in_repo)
+
+
+class UploadTests(unittest.TestCase):
+    RUNS = ("opt_2.7b/tune_lr/lora_s10", "opt_2.7b/final/ppd_s10", "gpt2_340m/ablation/k1_s10", "gpt2_340m/ablation/ppd_s10")
+
+    def setUp(self):
+        SchedulerTests.setUp(self)
+        for name in self.RUNS:
+            folder = scheduler.RUNS / name
+            (folder / "best").mkdir(parents=True)
+            (folder / "epoch1_step2_loss3.0_rougel4.0").mkdir()
+            for file in ("steps.jsonl", "train.log", "state.pt", "best/model.safetensors", "best/config.json",
+                         "epoch1_step2_loss3.0_rougel4.0/adapter_model.bin"):
+                (folder / file).write_text("x")
+            (folder / "result.json").write_text(json.dumps(SchedulerTests.result(self, name, {})))
+        for patcher in (patch("huggingface_hub.HfApi", FakeHub), patch.dict(os.environ), patch("builtins.print"), patch.object(hub.time, "sleep")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        for key in [k for k in os.environ if k.startswith("HF_")]:
+            del os.environ[key]
+
+    broken, dev = {}, {}
+
+    def send(self, **options):
+        sender = hub.Uploader(**options)
+        for name in hub.pending():
+            sender.add(name)
+        return sender.finish()
+
+    def weights(self):
+        return {f"{repo.split('-', 1)[1]}/{f}" for repo, files in FakeHub.files.items() for f in files if f.endswith(".safetensors")}
+
+    def test_all_files_but_private_ones(self):
+        self.assertEqual(self.send(), [])
+        self.assertEqual(set(FakeHub.files), {"someone/PPD-OPT-2.7B", "someone/PPD-GPT2-340M", "someone/PPD-analysis"})
+        self.assertTrue(all(FakeHub.private.values()))
+        files = FakeHub.files["someone/PPD-OPT-2.7B"]
+        self.assertEqual({f for f in files if f.startswith("final/")}, {f"final/ppd_s10/{f}" for f in (
+            "steps.jsonl", "train.log", "result.json", "best/model.safetensors", "best/config.json")})
+        self.assertIn("README.md", files)
+        self.assertLessEqual({"tables/tables.md", "tables/runs.csv"}, FakeHub.files["someone/PPD-analysis"])
+        self.assertEqual(list(hub.pending()), [])
+
+    def test_choice_of_weights(self):
+        self.send(weights="final")
+        self.assertEqual(len(self.weights()), 3)
+        self.assertFalse([f for f in self.weights() if "tune" in f])
+        self.assertIn("tune_lr/lora_s10/steps.jsonl", FakeHub.files["someone/PPD-OPT-2.7B"])
+        for name in self.RUNS:
+            hub.reset_marker(name)
+        self.send(weights="none")
+        self.assertEqual(self.weights(), set())
+
+    def test_only_sent_and_unused_weights_are_deleted(self):
+        local = lambda: {name for name in self.RUNS if (scheduler.RUNS / name / "best/model.safetensors").exists()}
+        self.send(weights="final", free_disk=True)
+        self.assertEqual(local(), set(self.RUNS) - {"gpt2_340m/ablation/k1_s10"})
+        for name in self.RUNS:
+            hub.reset_marker(name)
+        self.send(free_disk=True)
+        self.assertEqual(local(), {"opt_2.7b/final/ppd_s10", "gpt2_340m/ablation/ppd_s10"})
+
+    def test_failed_uploads_are_tried_again(self):
+        with patch.object(FakeHub, "online", False):
+            self.assertEqual(self.send(free_disk=True), sorted(self.RUNS))
+        self.assertEqual(sorted(hub.pending()), sorted(self.RUNS))
+        self.assertTrue(all((scheduler.RUNS / name / "best/model.safetensors").exists() for name in self.RUNS))
+        self.assertEqual(self.send(), [])
+
+
 class CommandTests(unittest.TestCase):
     def test_command_lines(self):
         """Every entry of Table 3 gives arguments that its script accepts."""
