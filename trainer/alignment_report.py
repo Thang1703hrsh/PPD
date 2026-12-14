@@ -49,7 +49,7 @@ def load(path, device, dtype):
 
 @torch.no_grad()
 def report(students, initial, teacher, data, layers=6, tau=2.0, ridge=1.0, calibration=1024, limit=0,
-           batch=16, bi_cache=None, device="cuda", dtype=torch.bfloat16, pairs=None):
+           batch=16, bi_cache=None, device="cuda", dtype=torch.bfloat16, pairs=None, **types):
     """`students` maps labels to checkpoints. `initial` is the student before training.
 
     Both maps are the ones used in training: they depend on the initial student only.
@@ -60,7 +60,7 @@ def report(students, initial, teacher, data, layers=6, tau=2.0, ridge=1.0, calib
         t_tok.eos_token_id = 151643  # as Distiller.load_tokenizer does
     big, small = load(teacher, device, dtype), load(initial, device, dtype)
     if pairs is None:
-        cfg = Config(student=str(initial), teacher=str(teacher), data=str(data), layers=layers, tau=tau)
+        cfg = Config(student=str(initial), teacher=str(teacher), data=str(data), layers=layers, tau=tau, **types)
         pairs = select_pairs(cfg, SimpleNamespace(teacher_model=big, student_model=small, teacher_tokenizer=t_tok),
                              device, bi_cache)
 

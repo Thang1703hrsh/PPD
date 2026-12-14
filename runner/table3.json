@@ -1,0 +1,61 @@
+{
+ "common": {"clip-grad": 1.0, "dev-num": 1000, "do-sample": true, "do-train": true, "do-valid": true, "eval-gen": true, "eval-interval": 1, "keep-best-n-checkpoints": 1, "lr": 0.001, "lr-decay-style": "cosine", "max-length": 512, "max-prompt-length": 256, "num-epochs": 15, "num-workers": 0, "peft": "lora", "peft-lora-alpha": 8, "peft-lora-dropout": 0.1, "peft-lora-r": 256, "save-interval": 1, "teacher-model-fp16": true, "temperature": 1.0, "top-k": 0, "top-p": 1.0, "warmup-iters": 0, "weight-decay": 0.01},
+ "runs": {
+  "ALM": {
+   "script": "baselines/code/distillation_alm.py",
+   "options": {"batch-size": 8, "gradient-accumulation-steps": 1, "kd-temperature": 1.0, "kd-objective": "forward_kl", "alm-binarization-temp": 100.0, "alm-bias-threshold": 0.1, "alm-loss-weight": 3.0, "alm-mode": "merge_by_space_prob+append_space", "multitask-aggregation-fn": "approx_gradmag_preserve_mag", "precision": "bf16", "criterion": "ALM"}
+  },
+  "ALM_IMPACT": {
+   "script": "baselines/code/distillation_alm.py",
+   "options": {"batch-size": 4, "gradient-accumulation-steps": 2, "kd-temperature": 2.0, "kd-objective": "forward_kl", "alm-binarization-temp": 100.0, "alm-bias-threshold": 0.1, "alm-loss-weight": 3.0, "alm-mode": "merge_by_space_prob+append_space", "multitask-aggregation-fn": "approx_gradmag_preserve_mag", "impact-lambda": 1.0, "impact-top-k": 6, "impact-bi-tau": 1.0, "impact-lambda-reg": 1.0, "precision": "bf16", "criterion": "ALM_IMPACT"}
+  },
+  "DSKD": {
+   "script": "baselines/code/distillation_baseline.py",
+   "options": {"batch-size": 4, "gradient-accumulation-steps": 4, "kd-rate": 0.5, "kd-temperature": 3.0, "kd-objective": "forward_kl", "projector-lr": 0.001, "precision": "bf16", "criterion": "dual_space_kd_with_cma"},
+   "projectors": true
+  },
+  "DSKD_IMPACT": {
+   "script": "baselines/code/distillation_baseline.py",
+   "options": {"batch-size": 4, "gradient-accumulation-steps": 2, "kd-rate": 0.85, "kd-temperature": 2.0, "kd-objective": "forward_kl", "impact-lambda": 0.25, "impact-top-k": 4, "impact-bi-tau": 1.0, "impact-lambda-reg": 1.0, "projector-lr": 0.001, "precision": "bf16", "criterion": "DSKD_IMPACT"},
+   "projectors": true
+  },
+  "DSKDv2": {
+   "script": "DSKDv2/code/distillation.py",
+   "options": {"model-dtype": "bf16", "batch-size": 4, "gradient-accumulation-steps": 2, "kd-rate": 0.8, "kd-temperature": 2.0, "kd-objective": "forward_kl", "init-t2s-projector": true, "init-s2t-projector": true, "projector-lr": 0.0005, "topk-vocab": -1, "criterion": "dual_space_kd_v2_with_eta"}
+  },
+  "DSKDv2_IMPACT": {
+   "script": "DSKDv2/code/distillation.py",
+   "options": {"model-dtype": "bf16", "batch-size": 4, "gradient-accumulation-steps": 2, "kd-rate": 0.8, "kd-temperature": 2.0, "kd-objective": "forward_kl", "init-t2s-projector": true, "init-s2t-projector": true, "projector-lr": 0.0005, "topk-vocab": -1, "impact-lambda": 0.25, "impact-top-k": 4, "impact-bi-tau": 1.0, "impact-lambda-reg": 1.0, "criterion": "dual_space_kd_v2_impact"}
+  },
+  "E_SCOT": {
+   "script": "baselines/code/distillation.py",
+   "options": {"batch-size": 4, "gradient-accumulation-steps": 2, "kd-rate": 0.5, "kd-temperature": 2.0, "kd-objective": "forward_kl", "e-scot-lambda": 0.25, "e-scot-alphas": "0.5,1.0,2.0", "precision": "bf16", "criterion": "E_SCOT"}
+  },
+  "E_SCOT_IMPACT": {
+   "script": "baselines/code/distillation.py",
+   "options": {"batch-size": 4, "gradient-accumulation-steps": 2, "kd-rate": 0.8, "kd-temperature": 2.0, "kd-objective": "forward_kl", "e-scot-lambda": 0.25, "e-scot-alphas": "0.5,1.0,2.0", "impact-lambda": 1.0, "impact-top-k": 10, "impact-bi-tau": 2.0, "impact-lambda-reg": 2.0, "precision": "bf16", "criterion": "E_SCOT_IMPACT"}
+  },
+  "ResidualKD": {
+   "script": "baselines/code/distillation_residualkd.py",
+   "options": {"model-dtype": "bf16", "batch-size": 4, "gradient-accumulation-steps": 4, "residualkd-lambda-res": 0.5, "residualkd-lambda-warmup": 50, "residualkd-d-bottleneck": 64, "residualkd-cross-tokenizer": true, "projector-lr": 0.001, "precision": "bf16", "criterion": "ResidualKD", "hidden-dim-student": 1600, "hidden-dim-teacher": 3584}
+  },
+  "ResidualKD_IMPACT": {
+   "script": "baselines/code/distillation_residualkd.py",
+   "options": {"model-dtype": "bf16", "batch-size": 4, "gradient-accumulation-steps": 4, "residualkd-lambda-res": 0.5, "residualkd-lambda-warmup": 50, "residualkd-d-bottleneck": 64, "residualkd-cross-tokenizer": true, "impact-lambda": 1.0, "impact-top-k": 4, "impact-bi-tau": 1.0, "impact-lambda-reg": 1.0, "projector-lr": 0.001, "precision": "bf16", "criterion": "ResidualKD_IMPACT", "hidden-dim-student": 1600, "hidden-dim-teacher": 3584}
+  },
+  "ResidualKD_pretrain": {
+   "script": "baselines/code/distillation_residualkd_pretrain.py",
+   "options": {"model-dtype": "bf16", "num-workers": 0, "dev-num": 500, "lr": 0.001, "batch-size": 4, "gradient-accumulation-steps": 4, "warmup-iters": 0, "lr-decay-style": "cosine", "weight-decay": 0.01, "clip-grad": 1.0, "num-epochs": 10, "residualkd-d-bottleneck": 64, "max-length": 512, "max-prompt-length": 256, "do-train": true, "save-interval": 1, "eval-interval": 1, "keep-best-n-checkpoints": 2, "criterion": "cross_entropy"}
+  },
+  "SRA": {
+   "script": "baselines/code/distillation.py",
+   "options": {"batch-size": 4, "gradient-accumulation-steps": 2, "kd-temperature": 2.0, "kd-objective": "forward_kl", "sra-alpha": 0.6, "sra-geom-weight": 50.0, "sra-span-power": 1.0, "sra-span-loss": true, "sra-student-layers": -1, "sra-teacher-layers": -1, "sra-hidden-loss-weights": 1.0, "projector-lr": 0.0005, "precision": "bf16", "criterion": "SRA", "hidden-dim-student": 1600, "hidden-dim-teacher": 3584, "max-student-len": 512, "max-teacher-len": 512, "proj_dim": 512},
+   "projectors": true
+  },
+  "SRA_IMPACT": {
+   "script": "baselines/code/distillation.py",
+   "options": {"batch-size": 4, "gradient-accumulation-steps": 2, "kd-temperature": 2.0, "kd-objective": "forward_kl", "sra-alpha": 0.15, "sra-geom-weight": 50.0, "sra-span-power": 1.0, "sra-span-loss": true, "sra-student-layers": -1, "sra-teacher-layers": -1, "sra-hidden-loss-weights": 1.0, "impact-lambda": 1.0, "impact-top-k": 4, "impact-bi-tau": 1.0, "impact-lambda-reg": 1.0, "projector-lr": 0.0005, "precision": "bf16", "criterion": "SRA_IMPACT", "hidden-dim-student": 1600, "hidden-dim-teacher": 3584, "max-student-len": 512, "max-teacher-len": 512, "proj_dim": 512},
+   "projectors": true
+  }
+ }
+}

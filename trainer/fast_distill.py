@@ -52,6 +52,7 @@ EPS = 1e-6
 @dataclass
 class Config:
     student: str = ""
+    student_name: str = ""  # public name of the initial student, written into the stored checkpoints
     teacher: str = ""
     student_type: str = "gpt2"  # gpt2 | opt | tinyllama
     teacher_type: str = "qwen"  # qwen | mistral
@@ -930,7 +931,9 @@ def select_pairs(cfg, distiller, device, cache_file=None):
                                              max_length=MAX_LENGTH, batch_size=1).float().cpu()
         if cache_file is not None:
             cache_file.parent.mkdir(parents=True, exist_ok=True)
-            cache_file.write_text(json.dumps(scores.tolist()))
+            part = cache_file.with_suffix(f".{os.getpid()}")  # another process may read or write the same file
+            part.write_text(json.dumps(scores.tolist()))
+            part.replace(cache_file)
     pairs, _, _ = build_impact_alignment_pairs(
         "BI", "BI", [torch.zeros(1)] * 2, cfg.layers, *depth, bi_tau=cfg.tau, precomputed_layer_scores=scores)
     return [(l, m, 1 / len(pairs)) for l, m, _ in pairs] if cfg.select == "BI-uniform" else pairs
@@ -952,7 +955,8 @@ def plain(student):
     return copy.deepcopy(student).merge_and_unload() if hasattr(student, "merge_and_unload") else student
 
 
-def save_student(student, tokenizer, path):
+def save_student(student, tokenizer, path, name=""):
+    student.config._name_or_path = name or student.config._name_or_path
     tied = student.config.tie_word_embeddings  # the output layer is then stored as the token embedding
     state = {k: v.detach().cpu().clone() for k, v in student.state_dict().items() if not (tied and k == "lm_head.weight")}
     student.save_pretrained(path, state_dict=state)
@@ -1152,8 +1156,9 @@ def run(cfg, bi_cache=None, on_epoch=None, shared=None):
         f"boundaries, {time.time() - began:.0f}s")
     pairs, projections, cache = [], None, None
     if cfg.kd_rate or cfg.method != "base":  # otherwise the labels are the only target
-        choice = () if cfg.method == "base" else (cfg.layers, cfg.layer_pairs, cfg.tau, cfg.ridge, cfg.projection,
-                                                  cfg.calibration)
+        choice = () if cfg.method == "base" else (
+            cfg.layers, cfg.select, cfg.layer_pairs, cfg.tau, cfg.ridge, cfg.projection, cfg.calibration,
+            cfg.seed if "random" in (cfg.select, cfg.projection) else None)
         pairs, projections, cache = reuse(shared, "cache", (source, cfg.method, cfg.cache, *choice),
                                           lambda: teacher_targets(cfg, distiller, examples, device, bi_cache))
         log(f"teacher targets ready, {time.time() - began:.0f}s")
@@ -1281,7 +1286,7 @@ def run(cfg, bi_cache=None, on_epoch=None, shared=None):
                     record["dev"] = dev
                 if dev["avg"] > best["score"]:
                     best = {"score": dev["avg"], "epoch": epoch + 1, "average": average}
-                    save_student(candidate, s_tok, checkpoint)
+                    save_student(candidate, s_tok, checkpoint, cfg.student_name)
                 del candidate
             engine.use()
             record["dev_seconds"] = round(time.time() - started, 1)
@@ -1307,7 +1312,7 @@ def run(cfg, bi_cache=None, on_epoch=None, shared=None):
         del engine, objective, rollouts, distiller, student, teacher
         free_memory()
         if single and cfg.keep:
-            save_student(model, s_tok, checkpoint)
+            save_student(model, s_tok, checkpoint, cfg.student_name)
         final_evaluation(cfg, result, evaluator, s_tok, out, dev_sets, model or checkpoint)
         if single:
             best["score"] = result["dev"]["avg"]
@@ -1315,7 +1320,9 @@ def run(cfg, bi_cache=None, on_epoch=None, shared=None):
         evaluator.close()
     result["load"] = meter.close()
     result["seconds"] = round(time.time() - began)
-    (out / "result.json").write_text(json.dumps(result, indent=1))
+    part = out / "result.part"
+    part.write_text(json.dumps(result, indent=1))
+    part.replace(out / "result.json")  # appears complete, since others wait for this file
     state_file.unlink(missing_ok=True)
     log(f"done in {result['seconds']}s, peak {peak:.1f} GB")
     return result

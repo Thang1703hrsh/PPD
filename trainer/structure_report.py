@@ -27,7 +27,7 @@ def matrices(h):
 
 @torch.no_grad()
 def structure(students, initial, teacher, data, layers=6, tau=2.0, limit=0, batch=16, bi_cache=None, device="cuda",
-              dtype=torch.bfloat16, pairs=None):
+              dtype=torch.bfloat16, pairs=None, **types):
     device = torch.device(device)
     s_tok, t_tok = AutoTokenizer.from_pretrained(initial), AutoTokenizer.from_pretrained(teacher)
     if "qwen" in type(t_tok).__name__.lower():
@@ -35,7 +35,7 @@ def structure(students, initial, teacher, data, layers=6, tau=2.0, limit=0, batc
     big = load(teacher, device, dtype)
     if pairs is None:
         small = load(initial, device, dtype)
-        cfg = Config(student=str(initial), teacher=str(teacher), data=str(data), layers=layers, tau=tau)
+        cfg = Config(student=str(initial), teacher=str(teacher), data=str(data), layers=layers, tau=tau, **types)
         pairs = select_pairs(cfg, SimpleNamespace(teacher_model=big, student_model=small, teacher_tokenizer=t_tok),
                              device, bi_cache)
         del small
