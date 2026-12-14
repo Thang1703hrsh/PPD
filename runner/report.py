@@ -3,6 +3,7 @@ import csv
 import json
 import re
 from collections import defaultdict
+from pathlib import Path
 from statistics import mean, stdev
 
 from runner.hub import TITLES, finished_runs
@@ -91,6 +92,16 @@ def differences(groups, own="ppd"):
     return "\n".join(lines)
 
 
+def paper(pair):
+    """Scores that the IMPACT paper reports for this pair in its Tables 1 to 3."""
+    known = json.loads((Path(__file__).parent / "impact_paper.json").read_text(encoding="utf-8")).get(pair)
+    if not known:
+        return []
+    lines = ["| Method | " + " | ".join(NAMES[k] for k in SETS) + " | Average |", "|---|" + "---:|" * (len(SETS) + 1)]
+    lines += [f"| {label} | " + " | ".join(f"{v:.2f}" for v in (*values, mean(values))) + " |" for label, values in known.items()]
+    return [("Reported in the IMPACT paper", "\n".join(lines))]
+
+
 def sections(rows):
     """pair: list of (title, markdown)."""
     result, stages = defaultdict(list), defaultdict(list)
@@ -105,6 +116,7 @@ def sections(rows):
             text = table({NAMES.get(k, k): v for k, v in groups.items()}, "Model" if pair == "analysis" else "Setting")
             extra = differences(groups)
             result[pair].append((stage, text + (f"\n\n{extra}" if extra else "")))
+        result[pair] += paper(pair)
     return result
 
 

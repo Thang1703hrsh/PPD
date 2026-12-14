@@ -93,7 +93,7 @@ Everything that is produced is in `store/` (or in `STORE`).
 | `… /train.log`, `error.txt` | output of the process, and the error of a failed run |
 | `reports/<suite>.json` | scores of each stage, and so the reason for each choice of the recipe |
 | `tables/runs.csv` | one row per run |
-| `tables/tables.md` | means and standard deviations over the training seeds, and PPD minus each method per seed |
+| `tables/tables.md` | means and standard deviations over the training seeds, PPD minus each method per seed, and the scores that the IMPACT paper reports for the same pair |
 | `state.json` | what `run.py status` prints |
 
 One line of `steps.jsonl` has these values. The terms are stored before their weights, and `loss` contains the weights.
@@ -146,7 +146,8 @@ response positions, the weight, number and choice of layers, the temperature, th
 of training data.
 
 **`table3`** runs the trainers and criteria in `baselines/` and `DSKDv2/` with the options of
-`baselines/scripts/gptxl/*.sh`, which are copied into `runner/table3.json`. For each baseline there are up to four runs:
+`baselines/scripts/gptxl/*.sh`, which are copied into `runner/table3.json`. These scripts are the source of the
+settings, because the paper leaves them to its appendix. For each baseline there are up to four runs:
 
 | Name | Setting |
 |---|---|
