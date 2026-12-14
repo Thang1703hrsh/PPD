@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import torch
+import torch.distributed as dist
 from transformers import AutoTokenizer, GenerationConfig
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -95,6 +96,11 @@ class Pair:
 
 def like(cls):
     """Copy of the original tests whose own cases are replaced by those of Pair."""
+    @patch.object(dist, "get_rank", return_value=0)
+    @patch.object(dist, "get_world_size", return_value=1)
+    @patch.object(dist, "all_reduce", return_value=None)
+    @patch.object(fast, "MAX_LENGTH", reference.LENGTH)
+    @patch.object(fast, "MAX_PROMPT", reference.PROMPT)
     class Tests(cls, reference.ObjectiveTests):
         pass
     for name in dir(reference.ObjectiveTests):

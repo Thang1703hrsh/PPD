@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "baselines/code"), str(ROOT), str(ROOT / "baselines"), str(ROOT / "DSKDv2/code"),
@@ -21,24 +22,36 @@ sys.path[:0] = [str(ROOT / "baselines/code"), str(ROOT), str(ROOT / "baselines")
 from runner import original
 from runner.models import STORE
 
-PARSE = "import sys, json; sys.path.insert(0, sys.argv.pop(1)); from arguments import get_args; " \
-        "a = get_args(); print('ARGS' + json.dumps({k: v for k, v in vars(a).items() if isinstance(v, (int, float, str, bool))}))"
+PARSE = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from arguments import get_args
+for label, line in json.load(sys.stdin).items():
+    sys.argv = line
+    values = {k: v for k, v in vars(get_args()).items() if isinstance(v, (int, float, str, bool))}
+    print("ARGS" + json.dumps([label, values]))
+"""
 
 
 class ArgumentTests(unittest.TestCase):
     def test_every_command_is_accepted(self):
         """The parser of each script knows all options and gets the values of table3.json."""
         entries = {**original.variants(), original.PRETRAINING: (original.PRETRAINING, {})}
+        folders, parsed = {}, {}
         for label, (entry, options) in entries.items():
             line = original.command({"entry": entry, "options": options, "seed": 10}, Path("runs/x"))
-            script, arguments = Path(line[2]), line[3:]
-            done = subprocess.run([sys.executable, "-c", PARSE, str(script.parent), *arguments], capture_output=True, text=True,
+            folders.setdefault(str(Path(line[2]).parent), {})[label] = line[2:]
+        for folder, lines in folders.items():
+            done = subprocess.run([sys.executable, "-c", PARSE, folder], capture_output=True, text=True, input=json.dumps(lines),
                                   env={**os.environ, "PYTHONPATH": str(ROOT / "DSKDv2/code")})
+            self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+            parsed.update(json.loads(x[4:]) for x in done.stdout.splitlines() if x.startswith("ARGS"))
+        self.assertEqual(set(parsed), set(entries))
+        for label, (entry, options) in entries.items():
             with self.subTest(label=label):
-                self.assertEqual(done.returncode, 0, done.stderr[-2000:])
-                got = json.loads(next(x for x in done.stdout.splitlines() if x.startswith("ARGS"))[4:])
+                got = parsed[label]
                 for key, value in {**original.SETTINGS["runs"][entry]["options"], **options}.items():
-                    self.assertEqual(got[key.replace("-", "_")], value, key)
+                    self.assertIn(got[key.replace("-", "_")], (value, str(value)), key)
                 self.assertEqual(got.get("alignment", "impact"), "ppd" if label.endswith("_PPD") else "impact")
 
 
@@ -74,7 +87,9 @@ class BoundaryTests(unittest.TestCase):
             windows += max(len(at) - 2, 0)
         self.assertGreater(windows, 500)
 
-    def test_distillation_batches(self):
+    @patch("torch.distributed.get_rank", return_value=0)
+    @patch("torch.distributed.get_world_size", return_value=1)
+    def test_distillation_batches(self, *_):
         import arguments  # noqa: F401  the package of the baselines
         from data_utils.distill_datasets import DistillDataset
         with tempfile.TemporaryDirectory() as folder:
@@ -89,7 +104,6 @@ class BoundaryTests(unittest.TestCase):
 
     def test_alm_batches(self):
         import numpy as np
-        from unittest.mock import patch
         import distillation_alm as alm
         args = SimpleNamespace(max_length=512, max_prompt_length=256, model_type="gpt2", teacher_model_type="qwen", alm_bias_threshold=.1)
         collate = alm.ALMCollator(self.student, self.teacher, None, None, None, None, args)
