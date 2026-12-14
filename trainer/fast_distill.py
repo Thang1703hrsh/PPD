@@ -817,8 +817,9 @@ class FlatAdamW:
     has a weight proportional to t^g, so its width scales with the length of training
     (g = 0 is the plain mean, larger values favour the end).
 
-    The foreach and fused kernels of torch 2.6 count the elements of a tensor with 32 bits. Beyond 2^31 elements
-    they silently read and write other memory, so no flat tensor gets more than LIMIT. OPT-2.7B needs several.
+    torch._foreach_norm, which clip_grad_norm_ uses, counts elements with 32 bits in torch 2.6. Beyond 2^31 elements
+    it silently reads other memory, and the gradient is clipped by a wrong factor. So no flat tensor gets more than
+    LIMIT elements. OPT-2.7B needs several.
     """
     LIMIT = 2 ** 30
 
