@@ -683,8 +683,8 @@ class Objective:
         value, others, info = logits.new_zeros((), dtype=torch.float32), 0., {}
         if reference:
             weight = torch.full_like(batch["label"], 1, dtype=torch.float32) / denominator
-            value, grad = cross_entropy(logits, batch["label"], weight * (1 - cfg.kd_rate))
-            info["ce"] = value / max(1 - cfg.kd_rate, 1e-9)
+            info["ce"], grad = cross_entropy(logits, batch["label"], weight)  # logged even when it is not trained
+            value, grad = info["ce"] * (1 - cfg.kd_rate), grad.mul_(1 - cfg.kd_rate)
         else:
             grad = torch.zeros_like(logits, dtype=torch.float32)
         if distill:
