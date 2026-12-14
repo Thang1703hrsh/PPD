@@ -100,9 +100,9 @@ def environment():
             "TOKENIZERS_PARALLELISM": "false"}
 
 
-def history(log):
-    """Development scores of all epochs, from the names of the checkpoints in the log."""
-    found = {m.groups() for m in CHECKPOINT.finditer(log.read_text(encoding="utf-8", errors="ignore"))}
+def history(output):
+    """Development scores of all epochs, from the names of the checkpoints in the output of the trainer."""
+    found = {m.groups() for m in CHECKPOINT.finditer(output)}
     return sorted(({"epoch": int(e), "step": int(s), "dev_loss": float(l), "dev_dolly": float(r)} for e, s, l, r in found),
                   key=lambda row: row["epoch"])
 
@@ -133,10 +133,14 @@ def run(cfg, out, shared):
     line = command(cfg, out)
     (out / "command.json").write_text(json.dumps([os.path.relpath(x, STORE) if os.path.isabs(x) else x for x in line], indent=1))
     log = out / "train.log"
+    start = log.stat().st_size if log.exists() else 0  # an earlier attempt may be in the same file
     subprocess.run(line, env=environment(), check=True)  # its output goes to the log of this run
+    output = log.read_bytes()[start:].decode("utf-8", errors="ignore")
     result = {"config": cfg, "train_seconds": round(time.time() - began)}
     if cfg["entry"] == PRETRAINING:
-        return {**result, "projector": (out / "projector_best.pt").stat().st_size, "seconds": round(time.time() - began)}
+        (out / "projector_best.pt").stat()  # fails when the script has ended without a projector
+        losses = re.findall(r"Pretrain eval loss = ([\d.]+)", output)
+        return {**result, "dev_loss": [float(x) for x in losses], "seconds": round(time.time() - began)}
 
     import torch
     from fast_eval import DEV_SETS, TEST_SETS, Evaluator, format_result
@@ -145,7 +149,7 @@ def run(cfg, out, shared):
 
     if "evaluator" not in shared:
         shared["evaluator"] = Evaluator("data")  # starts its workers before CUDA
-    result["history"] = history(log)
+    result["history"] = history(output)
     checkpoint = max(out.glob("epoch*_step*"), key=lambda path: float(CHECKPOINT.search(path.name)[4]))
     match = CHECKPOINT.search(checkpoint.name)
     result["best"] = {"epoch": int(match[1]), "score": float(match[4])}  # ROUGE-L on Dolly dev

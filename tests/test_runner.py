@@ -178,11 +178,9 @@ class CommandTests(unittest.TestCase):
                 self.assertFalse([x for x in line if "/tmp" in x])
 
     def test_history(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "train.log"
-            path.write_text("saved to a/epoch2_step20_loss1.5000_rougel24.5000\nsaved to a/epoch1_step10_loss2.0000_rougel20.0000\n"
-                            "saved to a/epoch2_step20_loss1.5000_rougel24.5000")
-            self.assertEqual([(r["epoch"], r["dev_dolly"]) for r in original.history(path)], [(1, 20.), (2, 24.5)])
+        output = ("saved to a/epoch2_step20_loss1.5000_rougel24.5000\nsaved to a/epoch1_step10_loss2.0000_rougel20.0000\n"
+                  "saved to a/epoch2_step20_loss1.5000_rougel24.5000")
+        self.assertEqual([(r["epoch"], r["dev_dolly"]) for r in original.history(output)], [(1, 20.), (2, 24.5)])
 
 
 if __name__ == "__main__":

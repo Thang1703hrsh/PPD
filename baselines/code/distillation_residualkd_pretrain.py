@@ -29,6 +29,7 @@ from arguments import get_args
 from data_utils.distill_datasets import DistillDataset
 from residualkd_utils import ProjectorTA
 from utils import (
+    append_metrics,
     initialize,
     get_learning_rate_scheduler,
     print_rank,
@@ -246,6 +247,7 @@ def pretrain_projector(args, model, dataset, device, projector):
 
     best_eval_loss = float("inf")
     start_time = time.time()
+    logging_output = {"epoch": 0, "global_step": 0, "loss": []}
 
     for epoch in range(args.num_epochs):
         sampler.set_epoch(epoch)
@@ -300,6 +302,14 @@ def pretrain_projector(args, model, dataset, device, projector):
 
                 epoch_loss += loss.item()
                 epoch_steps += 1
+                logging_output["loss"].append(loss.item())
+
+            logging_output["epoch"] = epoch + 1
+            logging_output["global_step"] += 1
+            if logging_output["global_step"] % args.log_interval == 0:
+                logging_output["lr"] = model.get_lr()[0]
+                append_metrics(args, logging_output)
+                logging_output["loss"] = []
 
         avg_loss = epoch_loss / max(epoch_steps, 1)
         log_rank(f"Pretrain epoch {epoch + 1}/{args.num_epochs} | loss = {avg_loss:.6f}")
