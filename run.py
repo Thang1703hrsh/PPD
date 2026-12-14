@@ -59,7 +59,7 @@ def uploader(args):
 
 
 def run_command(args):
-    every = suites.suites(tuple(args.seeds), tuple(args.table3_seeds))
+    every = suites.suites(tuple(args.seeds), tuple(args.table3_seeds), tuple(args.ablation_seeds))
     names = args.suites or list(every)
     handle, gpus, sender = lock(), visible_gpus(args.gpus), uploader(args)
     prepare(needed(names))
@@ -200,6 +200,7 @@ def main():
     p.add_argument("suites", nargs="*", metavar="SUITE", help=f"from {', '.join(known)}, the first has priority")
     p.add_argument("--seeds", type=int, nargs="+", default=list(suites.SEEDS), help="training seeds")
     p.add_argument("--table3-seeds", type=int, nargs="+", default=[10], help="training seeds of Table 3")
+    p.add_argument("--ablation-seeds", type=int, nargs="+", default=[10], help="training seeds of the ablation")
     sub.add_parser("status")
     sub.add_parser("table")
     p = sub.add_parser("push", parents=[sending])

@@ -7,7 +7,7 @@ DSKDv2, the published baselines, and a runner that trains and scores everything 
 |---|---|---:|
 | `tinyllama` | Mistral-7B → TinyLLaMA-1.1B: choice of the recipe, then DSKDv2, IMPACT, PPD and SFT with three seeds | 27 |
 | `opt` | Qwen2.5-7B-Instruct → OPT-2.7B: the same steps | 26 |
-| `ablation` | Qwen1.5-1.8B → GPT2-340M: 62 settings with three seeds | 186 |
+| `ablation` | Qwen1.5-1.8B → GPT2-340M: 62 settings with one seed | 62 |
 | `analysis` | Scores of teachers and published students, alignment on held-out text, BERTScore, an LLM judge | 23 |
 | `table3` | Qwen2.5-7B-Instruct → GPT2-1.5B: six baselines alone, with IMPACT and with PPD, with the settings of the IMPACT scripts | 23 |
 | `published` | DSKDv2, IMPACT and PPD with the hyperparameters of the IMPACT scripts, three pairs, three seeds | 27 |
@@ -79,7 +79,7 @@ These times come from short runs on one H200 (GPT2-340M: on an H100), multiplied
 | Table 3: DSKD, ResidualKD | 6 to 8 h |
 | Table 3: DSKDv2 | about 15 h, as its trainer samples student responses for half of the batches |
 
-All suites together need about 135 GPU hours, so about three days on two H200. `table3` takes about 70 of them and
+All suites together need about 125 GPU hours, so about 2.5 days on two H200. `table3` takes about 70 of them and
 `table3_perbatch` about 23. A run of Table 3 scores Dolly dev after each of its 15 epochs, which takes one to two
 minutes.
 
@@ -146,7 +146,8 @@ python run.py run tinyllama opt              # named suites, the first has prior
 python run.py run --gpus 0                   # one GPU
 python run.py run --per-gpu 3                # three runs of Table 3 on each GPU
 python run.py run table3 table3_perbatch --table3-seeds 10 20 30
-python run.py run --seeds 10 20 30 40 50     # more training seeds
+python run.py run --seeds 10 20 30 40 50     # more training seeds of tinyllama, opt and published
+python run.py run ablation --ablation-seeds 10 20 30   # the ablation with three seeds
 python run.py run --weights final --free-disk
 python run.py run --no-upload                # send later with `python run.py push`
 ```
@@ -174,7 +175,7 @@ These have four stages. The first three use one seed and never touch the test se
 
 ### `ablation`
 
-It changes one thing at a time from the final recipe of GPT2-340M. The groups are listed in
+It changes one thing at a time from the final recipe of GPT2-340M, with training seed 10. The groups are listed in
 `ablation_settings()` in `runner/suites.py`: parts of the paired loss, the map between the two spaces, prompt or
 response positions, the weight, number and choice of layers, the temperature, the divergence, the recipe and the amount
 of training data.

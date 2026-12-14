@@ -201,12 +201,15 @@ def analysis_suite(seeds):
         "judge": {"analysis/judge/mistral": {"kind": "judge", "comparisons": comparisons}}}}
 
 
-def suites(seeds=SEEDS, table3_seeds=SEEDS[:1]):
-    """name: (generator, suites that have to finish first). The order is the priority on the GPUs."""
+def suites(seeds=SEEDS, table3_seeds=SEEDS[:1], ablation_seeds=SEEDS[:1]):
+    """name: (generator, suites that have to finish first). The order is the priority on the GPUs.
+
+    The ablation and Table 3 use one training seed unless more are named.
+    """
     return {
         "tinyllama": (pair_suite("tinyllama_1.1b", (1e-5, 2e-5, 4e-5, 8e-5), seeds), ()),
         "opt": (pair_suite("opt_2.7b", (1e-5, 2e-5, 4e-5), seeds), ()),
-        "ablation": (ablation_suite(seeds), ()),
+        "ablation": (ablation_suite(ablation_seeds), ()),
         "analysis": (analysis_suite(seeds), ("tinyllama", "opt", "ablation")),
         "table3": (table3_suite(table3_seeds), ()),
         "published": (published_suite(PUBLISHED_RECIPES, seeds), ()),

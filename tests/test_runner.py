@@ -141,6 +141,12 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(names[0], "gpt2_1.5b/table3_pretraining/ResidualKD_s10")
         self.assertEqual(len(names), 1 + 22)
 
+    def test_ablation_has_one_seed_unless_more_are_named(self):
+        runs = lambda every: [name for runs in next(every["ablation"][0])["runs"].values() for name in runs]
+        one, three = runs(suites.suites()), runs(suites.suites(ablation_seeds=(10, 20, 30)))
+        self.assertEqual((len(one), len(three)), (62, 186))
+        self.assertTrue(all(name.endswith("_s10") for name in one))
+
     def test_weighted_runs_join_the_table(self):
         """They start after table3 and stand next to the runs with the same baseline."""
         every = suites.suites()
