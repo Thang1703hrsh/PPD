@@ -12,6 +12,7 @@ DSKDv2, the published baselines, and a runner that trains and scores everything 
 | `table3` | Qwen2.5-7B-Instruct → GPT2-1.5B: six baselines alone, with IMPACT and with PPD, with the settings of the IMPACT scripts | 23 |
 | `published` | DSKDv2, IMPACT and PPD with the hyperparameters of the IMPACT scripts, three pairs, three seeds | 27 |
 | `table3_perbatch` | IMPACT and PPD at their full weight in the four baselines of `table3` that scale them down, see below | 8 |
+| `cloud` | GPT2-1.5B and OPT-2.7B before training: the cosine of every held-out response under both maps, see below | 2 |
 
 The suites are listed in the order in which they get the GPUs. `table3_perbatch` starts when `table3` is done. A run of
 `table3` holds half a GPU for hours, so a suite after it that needs a whole GPU, such as `analysis`, starts when no run
@@ -237,6 +238,16 @@ divergence and batch size of the IMPACT scripts, and PPD takes the weight, layer
 It starts when the first three suites are done. It scores the teachers, the initial students and students that others
 have published. On text that no run has seen, it measures PPD's distance and the similarity of teacher and student. It
 compares responses with BERTScore and with Mistral-Small-24B as a judge, which needs 47 GB of downloads.
+
+### `cloud`
+
+It trains nothing and needs no other suite. For GPT2-1.5B and OPT-2.7B before training, it fits the two maps of
+`analysis` and measures, for each held-out response of Dolly with a shared boundary, the cosine between the student's
+increments and the projected teacher increments in every selected layer. `python run.py run cloud` starts it. The
+two results are `store/runs/analysis/cloud/gpt2_1.5b/result.json` and `store/runs/analysis/cloud/opt_2.7b/result.json`,
+with the values under `students.initial.vocab.cosine_by_example` and `students.initial.procrustes.cosine_by_example`
+(one row per response in `students.initial.examples_used`, one column per layer in `layers`). Each run loads a 7B
+teacher and one student on one GPU. It has not been timed.
 
 ## The code
 

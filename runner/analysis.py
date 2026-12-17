@@ -27,16 +27,18 @@ def evaluate(cfg, out, shared):
     return result
 
 
-def on_states(report, cfg):
-    """`students` maps labels to runs. Runs without a checkpoint are left out."""
+def on_states(report, cfg, **options):
+    """`students` maps labels to runs. Runs without a checkpoint are left out. Without `students` in `cfg`, only
+    the student before training is measured."""
     pair = PAIRS[cfg["pair"]]
-    students = {label: f"runs/{run}/best" for label, run in cfg["students"].items()
+    students = {label: f"runs/{run}/best" for label, run in cfg.get("students", {}).items()
                 if Path(f"runs/{run}/best/config.json").exists()}
-    if not students:
+    if cfg.get("students") and not students:
         raise FileNotFoundError(f"no trained student of {cfg['pair']} is stored")
     types = {k: pair[k] for k in ("student_type", "teacher_type") if k in pair}
     result = report(students, f"models/{pair['student']}", f"models/{pair['teacher']}", "data/dolly",
-                    layers=pair["layers"], limit=cfg.get("limit", 0), bi_cache=Path("bi") / f"{pair['teacher']}.json", **types)
+                    layers=pair["layers"], limit=cfg.get("limit", 0), bi_cache=Path("bi") / f"{pair['teacher']}.json",
+                    **types, **options)
     return {"config": cfg, **result}
 
 
@@ -44,6 +46,12 @@ def align(cfg, out, shared):
     """PPD's distance on examples that no run has seen, see trainer/alignment_report.py."""
     from alignment_report import report
     return on_states(report, cfg)
+
+
+def cloud(cfg, out, shared):
+    """The cosine of every held-out response under both maps, for the student before training."""
+    from alignment_report import report
+    return on_states(report, cfg, per_example=True)
 
 
 def structure(cfg, out, shared):

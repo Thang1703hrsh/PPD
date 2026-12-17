@@ -400,6 +400,17 @@ class ObjectiveTests(unittest.TestCase):
         for kind in ("procrustes", "vocab"):
             self.assertAlmostEqual(first[kind]["paired"], first[kind]["magnitude"] + first[kind]["direction"], places=5)
 
+        # Without trained students, the cosines of single rows average to those of the layers.
+        self.assertNotIn("cosine_by_example", first["vocab"])
+        alone = alignment_report.report({}, per_example=True, **options)
+        self.assertEqual(set(alone["students"]), {"initial"})
+        mine = alone["students"]["initial"]
+        self.assertEqual(mine["examples_used"], [i for i, r in enumerate(examples.rows) if len(r["bound_t"]) >= 2])
+        for kind in ("procrustes", "vocab"):
+            each = torch.tensor(mine[kind]["cosine_by_example"])
+            self.assertEqual(tuple(each.shape), (len(mine["examples_used"]), len(pairs)))
+            self.assertTrue(torch.allclose(each.mean(0), torch.tensor(first[kind]["cosine_by_layer"]), atol=1e-4))
+
 
 class WindowTests(unittest.TestCase):
     def test_parts(self):

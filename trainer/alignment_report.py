@@ -49,10 +49,12 @@ def load(path, device, dtype):
 
 @torch.no_grad()
 def report(students, initial, teacher, data, layers=6, tau=2.0, ridge=1.0, calibration=1024, limit=0,
-           batch=16, bi_cache=None, device="cuda", dtype=torch.bfloat16, pairs=None, **types):
+           batch=16, bi_cache=None, device="cuda", dtype=torch.bfloat16, pairs=None, per_example=False, **types):
     """`students` maps labels to checkpoints. `initial` is the student before training.
 
-    Both maps are the ones used in training: they depend on the initial student only.
+    Both maps are the ones used in training: they depend on the initial student only. With `per_example`, every
+    student also gets the cosine of each held-out row with a shared boundary, per selected layer, and the numbers
+    of those rows.
     """
     device = torch.device(device)
     s_tok, t_tok = AutoTokenizer.from_pretrained(initial), AutoTokenizer.from_pretrained(teacher)
@@ -110,6 +112,7 @@ def report(students, initial, teacher, data, layers=6, tau=2.0, ridge=1.0, calib
         model = load(path, device, dtype)
         sums = {kind: {p: [] for p in PARTS} for kind in maps}
         cosine, loss, entropy, hits, tokens, agree, aligned = {k: [] for k in maps}, 0., 0., 0, 0, 0, 0
+        used = []
         for part in chunks:
             out = forward_padded(model, [rows[i]["s"] for i in part], device, True)
             for b, i in enumerate(part):
@@ -126,6 +129,7 @@ def report(students, initial, teacher, data, layers=6, tau=2.0, ridge=1.0, calib
                 aligned += len(choices[i])
                 if i not in targets["vocab"]:
                     continue
+                used.append(i)
                 at = torch.from_numpy(r["bound_s"]).to(device)
                 ds = torch.stack([out.hidden_states[m][b, at].float().diff(dim=0) for _, m, _ in pairs])
                 for kind in maps:
@@ -137,12 +141,16 @@ def report(students, initial, teacher, data, layers=6, tau=2.0, ridge=1.0, calib
         entry = {"nll": loss / tokens, "entropy": entropy / tokens, "top1": hits / tokens, "agree": agree / max(aligned, 1)}
         for kind in maps:
             entry[kind] = {"cosine_by_layer": torch.stack(cosine[kind]).mean(0).tolist()}
+            if per_example:
+                entry[kind]["cosine_by_example"] = [[round(v, 5) for v in row] for row in torch.stack(cosine[kind]).tolist()]
             for p in PARTS:
                 values = torch.stack(sums[kind][p])  # [examples, layers]
                 one = values @ weights
                 entry[kind][p] = float(one.mean())
                 entry[kind][p + "_se"] = float(one.std() / math.sqrt(len(one)))
                 entry[kind][p + "_by_layer"] = values.mean(0).tolist()
+        if per_example:
+            entry["examples_used"] = used
         result["students"][label] = entry
         print(label, {k: round(entry["procrustes"][k], 4) for k in PARTS}, f"nll {entry['nll']:.4f}",
               f"entropy {entry['entropy']:.4f} agree {entry['agree']:.4f}", flush=True)

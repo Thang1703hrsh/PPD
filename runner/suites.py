@@ -201,6 +201,12 @@ def analysis_suite(seeds):
         "judge": {"analysis/judge/mistral": {"kind": "judge", "comparisons": comparisons}}}}
 
 
+def cloud_suite():
+    """The cosine of every held-out response under the vocabulary map and the orthogonal map, before training."""
+    runs = {f"cloud_{pair}": {f"analysis/cloud/{pair}": {"kind": "cloud", "pair": pair}} for pair in ("gpt2_1.5b", "opt_2.7b")}
+    yield {"name": "analysis/cloud", "runs": runs, "settings": {}, "together": 1}
+
+
 def suites(seeds=SEEDS, table3_seeds=SEEDS[:1], ablation_seeds=SEEDS[:1]):
     """name: (generator, suites that have to finish first). The order is the priority on the GPUs.
 
@@ -214,6 +220,7 @@ def suites(seeds=SEEDS, table3_seeds=SEEDS[:1], ablation_seeds=SEEDS[:1]):
         "table3": (table3_suite(table3_seeds), ()),
         "published": (published_suite(PUBLISHED_RECIPES, seeds), ()),
         "table3_perbatch": (table3_perbatch_suite(table3_seeds), ("table3",)),
+        "cloud": (cloud_suite(), ()),
     }
 
 
@@ -225,6 +232,7 @@ NEEDS = {  # models of every suite
     "table3_perbatch": ["teacher_7b", "gpt2_xl"],
     "published": ["teacher_mcw", "gpt2_medium", "teacher_mistral", "tinyllama", "teacher_7b", "opt"],
     "analysis": ["teacher_mistral", "teacher_7b", "teacher_mcw", "tinyllama", "opt", "gpt2_medium", *PUBLISHED],
+    "cloud": ["teacher_7b", "gpt2_xl", "opt"],
 }
 
 
